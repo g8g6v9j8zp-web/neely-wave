@@ -248,6 +248,23 @@ const confSc=c=>c===true?1.2:c===false?-.8:0;
 function fibCount(pairs){return pairs.filter(([a,b])=>{const r=Math.min(a,b)/Math.max(a,b);return near(r,.618,.05)||near(r,.382,.06)||near(r,1,.05)}).length}
 
 /* ---------- 패턴 검사 (5장 필수 규칙 + 11장 변형) ---------- */
+/* ---------- 시간 규칙 (9장 시간 규칙, 5장 조정의 시간 교대, 피보나치 시간) ---------- */
+const tEq=(a,b,t=.1)=>Math.abs(a/b-1)<=t, tFib=(a,b)=>{const r=Math.min(a,b)/Math.max(a,b);return near(r,.618,.08)||near(r,.382,.1)};
+function timeAdj(w,type){
+  const T=w.map(x=>x.dur),notes=[];let sc=0;
+  if(T.reduce((a,b)=>a+b,0)<=6)return{sc,notes};
+  for(let i=0;i+2<T.length;i++)if(tEq(T[i],T[i+1])&&tEq(T[i+1],T[i+2])&&tEq(T[i],T[i+2])){sc-=.6;notes.push('시간 규칙 위반: 이웃 3파 시간이 모두 같음')}
+  if(type==='zigzag'||type==='flat'){const[a,b,c]=T,r=b/a;
+    if(r>=1.618*.94||r<=.618*1.06)sc+=.2;else sc-=.15;
+    if(tEq(c,a+b)){sc+=.25;notes.push('시간: c = a+b')}else if(tEq(c,a)){sc+=.2;notes.push('시간: a = c')}else if(tEq(c,b)||tFib(c,a)||tFib(c,b)){sc+=.15;notes.push('시간 피보나치')}}
+  if(type==='impulse'||type==='terminal'){const th=[T[0],T[2],T[4]];let f=0;[[0,1],[1,2],[0,2]].forEach(([i,j])=>{if(tEq(th[i],th[j])||tFib(th[i],th[j]))f++});if(f){sc+=Math.min(.3,f*.15);notes.push(`추진파 시간 관계 ${f}개`)}}
+  if(type==='triangle'){let f=0;for(let i=2;i<5;i++)if(tEq(T[i],T[i-2])||tFib(T[i],T[i-2]))f++;if(f){sc+=Math.min(.3,f*.1);notes.push(`시간 관계 ${f}개`)}}
+  return{sc,notes};
+}
+function apexT(p1,p2,q1,q2){/* 두 추세선(각각 [t,p] 두 점)의 교점 시간 */
+  const s1=(p2[1]-p1[1])/((p2[0]-p1[0])||1),s2=(q2[1]-q1[1])/((q2[0]-q1[0])||1);if(Math.abs(s1-s2)<1e-12)return null;
+  return(q1[1]-s2*q1[0]-(p1[1]-s1*p1[0]))/(s1-s2);
+}
 function chkImpulse(w,term){
   const L=w.map(x=>x.len),d=w[0].dir;let c=0;
   for(let i=0;i<5;i++)c+=scost(w[i],term?'3':(i%2?'3':'5'));if(!isFinite(c))return null;
@@ -269,6 +286,10 @@ function chkImpulse(w,term){
   const ne=[0,1,2].filter(i=>i!==ext).map(i=>th[i]),eq=Math.min(...ne)/Math.max(...ne);
   if(near(eq,1,.1)||near(eq,.618,.06)){sc+=.4;notes.push('미연장파 동등/61.8%')}
   if(ext===0&&s2>.62)sc-=.6;if(!term&&s2>.9)sc-=.4;
+  {const ta=timeAdj(w,term?'terminal':'impulse');sc+=ta.sc;notes.push(...ta.notes);
+   /* 8장: 가장 오래 걸린 조정은 연장파 바로 옆 (1파 연장→2파, 5파 연장→4파) */
+   if(ext===0&&w[1].dur<w[3].dur){sc-=.3;notes.push('2파가 4파보다 짧음(1파 연장인데)')}
+   if(ext===2&&w[3].dur<w[1].dur){sc-=.3;notes.push('4파가 2파보다 짧음(5파 연장인데)')}}
   const e=w[4].e;
   const conf=term?reach(w[0].ps,e,Math.ceil(.5*(e-w[0].s)),d):lineBreak(w[1].e,w[1].pe,w[3].e,w[3].pe,e,w[4].dur+1,d);
   sc+=confSc(conf)*(term?1.3:1);
@@ -284,8 +305,9 @@ function chkZigzag(w){
   let sc=2.6-c+simPen(w)+lvlPen(w);
   if(near(rc,1,.1))sc+=.4;else if(near(rc,.618)||near(rc,1.618))sc+=.25;
   if(rc>1.618)sc-=1;if(rc<.618)sc-=1.2;
+  const ta=timeAdj(w,'zigzag');sc+=ta.sc;
   const conf=lineBreak(w[0].s,w[0].ps,w[1].e,w[1].pe,w[2].e,w[2].dur+1,d);sc+=confSc(conf);
-  return{type:'zigzag',variant,score:sc,labels:['a','b','c'],conf,confTxt:'c 시간 내 0-B선 돌파',ratios:`b/a ${pct(b/a)} · c/a ${pct(rc)}`,notes:[]};
+  return{type:'zigzag',variant,score:sc,labels:['a','b','c'],conf,confTxt:'c 시간 내 0-B선 돌파',ratios:`b/a ${pct(b/a)} · c/a ${pct(rc)}`,notes:ta.notes};
 }
 function chkFlat(w){
   const L=w.map(x=>x.len),d=w[0].dir;const c=scost(w[0],'3')+scost(w[1],'3')+scost(w[2],'5');if(!isFinite(c))return null;
@@ -297,15 +319,16 @@ function chkFlat(w){
   else if(rb>=.81)v=rcb<1?'C 실패(C-Failure)':rcb<=1.382?'커먼(Common)':'연장형(Elongated)';
   else v=rcb<1?'이중 실패(Double Failure)':rcb<=1.382?'B 실패(B-Failure)':'연장형(Elongated)';
   let sc=2.4-c+simPen(w)+lvlPen(w);if(v.startsWith('커먼'))sc+=.3;if(v.startsWith('연장'))sc-=.8;if(v.startsWith('러닝'))sc-=.3;
+  const ta=timeAdj(w,'flat');sc+=ta.sc;
   const conf=rb<1?lineBreak(w[0].s,w[0].ps,w[1].e,w[1].pe,w[2].e,w[2].dur+1,d):reach(w[2].ps,w[2].e,w[2].dur+1,d);sc+=confSc(conf);
-  return{type:'flat',variant:v,score:sc,labels:['a','b','c'],conf,confTxt:rb<1?'c 시간 내 0-B선 돌파':'c 시간 내 c 완전 되돌림',ratios:`b/a ${pct(rb)} · c/b ${pct(rcb)} · c/a ${pct(rca)}`,notes:[]};
+  return{type:'flat',variant:v,score:sc,labels:['a','b','c'],conf,confTxt:rb<1?'c 시간 내 0-B선 돌파':'c 시간 내 c 완전 되돌림',ratios:`b/a ${pct(rb)} · c/b ${pct(rcb)} · c/a ${pct(rca)}`,notes:ta.notes};
 }
 function chkTriangle(w){
   const L=w.map(x=>x.len);let c=0;for(const x of w)c+=scost(x,'3');if(!isFinite(c))return null;
   const rb=L[1]/L[0];if(rb<.382*.96||rb>2.618*1.04)return null;
   let half=0;for(let k=1;k<5;k++)if(L[k]>=.5*L[k-1])half++;if(half<3)return null;
   const fib=fibCount([[L[0],L[2]],[L[1],L[3]],[L[2],L[4]],[L[3],L[4]],[L[0],L[4]]]);
-  let v,sc,conf=null;
+  let v,sc,conf=null,lim=false;const notes=[];
   const contr=L[4]<Math.min(L[0],L[1],L[2],L[3])&&L[3]<Math.max(L[0],L[1],L[2]);
   if(contr){
     if(L[1]<L[0]){if(!(L[2]<L[1]&&L[3]<L[2]))return null;v='수축 · 수평(Horizontal)'}
@@ -315,14 +338,23 @@ function chkTriangle(w){
     const t1=w[1].e,p1=w[1].pe,sl=(w[3].pe-p1)/(w[3].e-t1),tol=.02*(Math.max(...w.map(x=>x.hi))-Math.min(...w.map(x=>x.lo)));
     for(let k=t1+1;k<=w[4].e;k++)if((P[k].p-(p1+sl*(k-t1)))*w[1].dir>tol)return null;
     sc=2.3+.15*fib-(fib?0:.5);conf=lineBreak(t1,p1,w[3].e,w[3].pe,w[4].e,w[4].dur+1,-w[1].dir);sc+=confSc(conf);
+    /* 5장: 제한형은 꼭짓점이 e 끝 뒤 (삼각형 시간의 20~40%) 지점, 그 밖이면 비제한형 */
+    const tx=apexT([w[0].e,w[0].pe],[w[2].e,w[2].pe],[w[1].e,w[1].pe],[w[3].e,w[3].pe]),D=w[4].e-w[0].s;
+    const fr=tx==null?null:(tx-w[4].e)/D;lim=fr!=null&&fr>=.15&&fr<=.45;
+    notes.push(fr==null?'추세선 평행 — 꼭짓점 없음':fr<0?'꼭짓점이 e 끝보다 먼저 옴':`꼭짓점: e 끝 + 삼각형 시간의 ${Math.round(fr*100)}%`);
+    v+=lim?' · 제한형':' · 비제한형';if(lim&&v.includes('수평'))sc+=.1;
   }else{
     let grow=0;for(let k=1;k<5;k++)if(L[k]>L[k-1])grow++;
     if(grow<3||L[4]<Math.max(...L)||Math.min(L[0],L[1])>Math.min(...L))return null;
     v=grow===4?'확장 · 수평':L[1]<L[0]?'확장 · 불규칙':'확장 · 러닝';sc=1.6-(fib>1?.5:0);
+    /* 확장형: 꼭짓점은 과거 쪽. a 시작보다 삼각형 시간의 20% 넘게 앞이면 제한형 */
+    const tx=apexT([w[0].e,w[0].pe],[w[2].e,w[2].pe],[w[1].e,w[1].pe],[w[3].e,w[3].pe]),D=w[4].e-w[0].s,fr=tx==null?null:(w[0].s-tx)/D;
+    lim=fr!=null&&fr>.2;v+=lim?' · 제한형':' · 비제한형';
   }
+  {const ta=timeAdj(w,'triangle');sc+=ta.sc;notes.push(...ta.notes)}
   sc+=-c+simPen(w)+lvlPen(w);
-  return{type:'triangle',variant:v,score:sc,labels:['a','b','c','d','e'],conf,confTxt:contr?'e 시간 내 B-D선 돌파':'확장형은 비확인으로 확인',
-    ratios:`b/a ${pct(rb)} · c/b ${pct(L[2]/L[1])} · d/c ${pct(L[3]/L[2])} · e/d ${pct(L[4]/L[3])} · 피보 ${fib}개`,notes:[]};
+  return{type:'triangle',variant:v,limiting:lim,score:sc,labels:['a','b','c','d','e'],conf,confTxt:contr?'e 시간 내 B-D선 돌파':'확장형은 비확인으로 확인',
+    ratios:`b/a ${pct(rb)} · c/b ${pct(L[2]/L[1])} · d/c ${pct(L[3]/L[2])} · e/d ${pct(L[4]/L[3])} · 피보 ${fib}개`,notes};
 }
 const CORR=['zigzag','flat','triangle'],SHORT={zigzag:'지그재그',flat:'플랫',triangle:'삼각형'};
 function chkComplex(w){
@@ -430,8 +462,9 @@ function implication(n){
   }else if(p.type==='triangle'){
     const wide=Math.max(...k.map(x=>x.len)),d=-k[4].dir;
     if(v.startsWith('수축')){const m=v.includes('러닝')?1.618:1;lv=k[4].pe+d*wide*m;
-      txt=`${v.replace(/\(.*\)/,'').trim()} 삼각형 — e파 반대 방향(${d>0?'위':'아래'})으로 분출(thrust)이 나와야 하고, 삼각형의 최고·최저가를 돌파해야 합니다. 분출 폭 기준: 최대 다리의 ${v.includes('러닝')?'161.8~261.8%':v.includes('불규칙')?'75~161.8%':'75~125%'}.`}
-    else txt='확장 삼각형 — 빠져나가는 폭이 가장 큰 다리(e)보다 작고, e파를 완전히 되돌리지 못하는 경향이 있습니다.';
+      txt=p.limiting?`${v.replace(/\(.*?\)/g,'').trim()} 삼각형 — 4파나 b파 자리의 삼각형입니다. e파 반대 방향(${d>0?'위':'아래'})으로 분출이 나오고, 폭은 최대 다리의 ${v.includes('러닝')?'161.8~261.8%':v.includes('불규칙')?'75~161.8%':'75~125%'} 정도이며, 꼭짓점 시간대 부근에서 끝나야 합니다. 그 뒤 분출 시작점으로 되돌아오는 것이 정상입니다.`
+        :`${v.replace(/\(.*?\)/g,'').trim()} 삼각형 — 복합 조정의 끝(또는 x파)에 오는 삼각형입니다. 분출(${d>0?'위':'아래'})은 처음에 최대 다리만큼 간 뒤 잠시 쉬고, 그 뒤 훨씬 더 멀리 갈 수 있습니다(크기 제한 없음).`}
+    else txt=`확장 삼각형(${p.limiting?'제한형':'비제한형'}) — 빠져나가는 폭이 가장 큰 다리(e)보다 작고, e파를 완전히 되돌리지 못하는 경향이 있습니다.`;
   }else{
     const r3=v.includes('삼중')||v.includes('트리플'),run=v.includes('러닝');
     if(v.includes('스리')){txt=(run?'러닝 ':'')+'더블/트리플 스리 — 다음 임펄스는 직전 임펄스의 '+(r3?'261.8%':'161.8%')+' 이상을 기대합니다.'}
@@ -461,7 +494,7 @@ function summary(){
   <p class="lead">${d(0)}부터 ${d(P.length-1)}까지 ${first<last?'상승':'하락'} ${Math.abs((last/first-1)*100).toFixed(1)}%. 긴 척도로 다시 나눈 큰 파동 ${B.mono.length}개를 묶은 결과입니다(노이즈 필터 ${B.thr.toFixed(1)}%).${trend?` 책 기준 추세 방향은 가장 최근 임펄스(:5) 방향인 <b>${trend}</b>입니다.`:''}</p>
   <ol class="chips">${chips}</ol>
   ${imp}
-  <h3>지금 위치</h3><p>현재가 ${esc(fmtP(last,rng))}. ${after.length?`마지막 확정 패턴 뒤로 ${after.length}개 구간이 아직 하나의 패턴으로 묶이지 않았습니다.`:''} ${hint?esc(hint[1]):'최근 구조가 표준 시리즈와 아직 맞지 않아 패턴 진행 중으로 봐야 합니다.'}${tent.length?' 점선 패턴은 뒤따르는 파동이 없어 아직 확정되지 않았습니다.':''}</p>
+  <h3>지금 위치</h3><p>현재가 ${esc(fmtP(last,rng))}. ${!done?'아직 확인까지 끝난 큰 패턴이 없습니다.':after.length?`마지막 확정 패턴 뒤로 ${after.length}개 구간이 아직 하나의 패턴으로 묶이지 않았습니다.`:''} ${hint?esc(hint[1]):'최근 구조가 표준 시리즈와 아직 맞지 않아 패턴 진행 중으로 봐야 합니다.'}${tent.length?' 점선 패턴은 뒤따르는 파동이 없어 아직 확정되지 않았습니다.':''}</p>
   <p class="note">자동 해석입니다. 책의 규칙을 기계적으로 적용한 결과라 해석이 여러 개 가능한 구간(패턴 중간)에서는 틀릴 수 있습니다.</p>`;
 }
 /* ---------- 그리기 ---------- */
