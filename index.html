@@ -93,11 +93,12 @@ button,select,input,textarea{font:inherit;color:inherit}
 <div class="tools" id="tools">
   <label class="tg"><input type="checkbox" id="optMono" checked> 모노웨이브</label>
   <label class="tg"><input type="checkbox" id="optStruct"> 구조 라벨(:5/:3)</label>
+  <label class="tg"><input type="checkbox" id="optPath" checked> 예상 경로</label>
   <span class="sep"></span>
   <span id="typeBoxes" style="display:contents"></span>
   <span class="sep"></span>
   <label class="sel">표시 범위
-    <select id="optDepth"><option value="big" selected>큰 그림(자동)</option><option value="0">최상위만</option><option value="1">상위 2단계</option><option value="2">상위 3단계</option><option value="99">전체</option></select></label>
+    <select id="optDepth"><option value="big" selected>큰 그림(자동)</option><option value="mid">중간 그림</option><option value="0">최상위만</option><option value="1">상위 2단계</option><option value="2">상위 3단계</option><option value="99">전체</option></select></label>
   <label class="sel">데이터
     <select id="optMode"><option value="hl">고·저 발생순</option><option value="mid">(고+저)/2</option></select></label>
   <label class="sel">노이즈 필터 %
@@ -151,7 +152,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
 {
 const $=s=>document.querySelector(s);
 const TYPES={impulse:['임펄스','#3fb6ff'],terminal:['터미널','#a78bfa'],zigzag:['지그재그','#ffb547'],flat:['플랫','#4ade80'],triangle:['삼각형','#f472b6'],double:['이중 조합','#ff6f59'],triple:['삼중 조합','#2dd4bf']};
-const S={bars:[],P:[],mono:[],roots:[],nodes:[],x0:0,x1:100,hover:null,opt:{mono:true,struct:false,depth:'big',mode:'hl',thr:'auto',types:Object.fromEntries(Object.keys(TYPES).map(k=>[k,true]))}};
+const S={bars:[],P:[],mono:[],roots:[],nodes:[],x0:0,x1:100,hover:null,opt:{mono:true,struct:false,depth:'big',path:true,mode:'hl',thr:'auto',types:Object.fromEntries(Object.keys(TYPES).map(k=>[k,true]))}};
 try{const o=JSON.parse(localStorage.getItem('neelyOpt')||'null');if(o&&o.v!==3){delete o.depth;delete o.thr}if(o)Object.assign(S.opt,o,{types:{...S.opt.types,...o.types}})}catch(e){}
 const save=()=>{try{localStorage.setItem('neelyOpt',JSON.stringify({...S.opt,v:3}))}catch(e){}};
 $('#typeBoxes').innerHTML=Object.entries(TYPES).map(([k,[n,c]])=>`<label class="tg"><input type="checkbox" data-t="${k}"><span class="sw" style="background:${c}"></span>${n}</label>`).join('');
@@ -263,7 +264,7 @@ function monowaves(thrPct){
 
 /* ---------- 규칙 도우미 ---------- */
 const near=(a,b,t=.06)=>Math.abs(a/b-1)<=t, pct=v=>Math.round(v*100)+'%';
-function scost(w,need){if(w.st)return w.st===need?0:Infinity;return(1-(need==='5'?w.p5:1-w.p5))*1.2}
+function scost(w,need){if(w.st)return w.st===need?0:Infinity;const a=(1-(need==='5'?w.p5:1-w.p5))*1.2,b=labCost(w,need);return b==null?a:.4*a+.6*b}
 function simPen(w){let pen=0;for(let i=1;i<w.length;i++){const a=w[i-1],b=w[i];if(Math.min(a.len,b.len)/Math.max(a.len,b.len)<1/3&&Math.min(a.dur,b.dur)/Math.max(a.dur,b.dur)<1/3)pen-=SIMP}return pen}
 const SIMP=1.2,DET=1,SZ=.5;
 function lvlPen(w){const l=w.map(x=>x.lvl);const sp=Math.max(...l)-Math.min(...l);return sp>1?-.6*(sp-1):0}
@@ -290,6 +291,234 @@ function apexT(p1,p2,q1,q2){/* 두 추세선(각각 [t,p] 두 점)의 교점 시
   const s1=(p2[1]-p1[1])/((p2[0]-p1[0])||1),s2=(q2[1]-q1[1])/((q2[0]-q1[0])||1);if(Math.abs(s1-s2)<1e-12)return null;
   return(q1[1]-s2*q1[0]-(p1[1]-s1*p1[0]))/(s1-s2);
 }
+/* ---------- 3장 사전 구성 논리 규칙 (Pre-Constructive Rules of Logic) ----------
+   책 표기 그대로: m1 = 분석 대상 모노웨이브, m2·m3… = 뒤 파동, m0·m(-1)… = 앞 파동.
+   m2/m1 되돌림으로 Rule 1~7, m0/m1로 조건 a~f, Rule 4는 m3/m2로 카테고리 i~iii.
+   결과는 구조 라벨 목록 — 괄호( )는 가능성 낮음(가중치 .5), 대괄호[ ]는 드묾(.2).
+   단순화: m0·m2를 3개 넘는 '모노웨이브 그룹'으로 보는 분기는 모노웨이브 단계에서 해당하지 않으므로 생략. */
+const BASE={1:':5 (:c3) (x:c3) [:sL3] [:s5]',2:':5 (:sL3) [:c3] [:s5]',3:':F3 :c3 :s5 :5 (:sL3) [:L5]',
+  '4a':':F3 :c3 :s5 [:sL3]','4b':':F3 :c3 :s5 (:sL3) (x:c3) [:L5]','4c':':c3 (:F3) (x:c3)','4d':':F3 (:c3) (x:c3)','4e':':F3 (x:c3) [:c3]',
+  5:':F3 :c3 :5 :L5 (:L3)',6:'(:5) (:F3) (:c3) (:L5) (:L3) (:sL3) (x:c3)',7:'(:5) (:F3) (:c3) (:L5) (:L3) (:sL3) (x:c3)'};
+function parseLab(str){return str.trim().split(/\s+/).filter(Boolean).map(t=>({l:t.replace(/[()[\]]/g,''),w:t[0]==='['?.2:t[0]==='('?.5:1}))}
+function preRules(M,i){
+  const m=k=>M[i+k-1],L=k=>m(k)?m(k).len:NaN,T=k=>m(k)?m(k).dur:NaN,has=(...ks)=>ks.every(k=>m(k));
+  const out=new Map(),add=(...ls)=>{for(const t of ls)for(const o of parseLab(t))if((out.get(o.l)||0)<o.w)out.set(o.l,o.w)};
+  const drop=(...ls)=>ls.forEach(l=>out.delete(l)),weak=(l,w)=>{if(out.has(l))out.set(l,Math.min(out.get(l),w))};
+  const R=(a,b)=>L(a)/L(b),bt=(x,lo,hi)=>x>=lo*.96&&x<=hi*1.04;
+  const eqP=(a,b)=>near(L(a),L(b),.1)||near(Math.min(L(a),L(b))/Math.max(L(a),L(b)),.618,.07);
+  const eqT=(a,b)=>tEq(T(a),T(b))||tFib(T(a),T(b));
+  const eqPT=(a,b)=>has(a,b)&&eqP(a,b)&&eqT(a,b),differ=(a,b)=>has(a,b)&&!eqP(a,b)&&!eqT(a,b);
+  const share=(a,b)=>has(a,b)&&Math.min(m(a).hi,m(b).hi)>=Math.max(m(a).lo,m(b).lo);
+  const vert=(a,b)=>has(a,b)&&L(a)>L(b)&&L(a)/T(a)>L(b)/T(b);
+  const retr=k=>has(k,k+1)?L(k+1)/L(k):NaN;
+  const retT=k=>{if(!m(k))return null;const w=m(k);for(let q=w.e+1,qe=Math.min(P.length,w.e+3*w.dur+40);q<qe;q++)if((P[q].p-w.ps)*w.dir<=0)return q-w.e;return null};
+  const fast=k=>{const t=retT(k);return t!=null&&t<=T(k)+1},slow=k=>{const t=retT(k);return t!=null&&t>T(k)+1},full=k=>retT(k)!=null;
+  const notShort=(k,a,b)=>has(k,a,b)&&L(k)>Math.min(L(a),L(b));
+  const exceedEnd=(k,j)=>has(k,j)&&(m(j).pe-m(k).pe)*m(k).dir>0;
+  const span=(a,b)=>has(a,b)?Math.abs(m(b).pe-m(a).ps):NaN,spanT=(a,b)=>has(a,b)?m(b).e-m(a).s:NaN;
+  const approach=(a,b,f)=>has(a,b)&&reach(m(a).ps,m(b).e,Math.ceil(f*spanT(a,b)),Math.sign(m(b).pe-m(a).ps)||1)===true;
+  const ext5=()=>{if(has(-1,-2,-3,0,2)&&L(1)>L(-1)&&L(1)>L(-3)&&lineBreak(m(-2).e,m(-2).pe,m(0).e,m(0).pe,m(1).e,T(1),m(1).dir)===true)add('[:L5]')};
+  const tri=()=>has(-1,-2,-3,0,2,4)&&bt(R(-1,0),.618,1e9)&&bt(R(-2,-1),.618,1.618)&&bt(R(-3,-2),.618,1.618)&&cov(2,4)>L(0);
+  const cov=(a,b)=>span(a,b);
+  if(!m(2))return parseLab(':5 :F3 :c3 :L5 :L3 :s5 :sL3 x:c3').map(o=>({l:o.l,w:.5}));
+  const r=R(2,1),rule=r<.382?1:Math.abs(r-.618)<=.02?3:r<.618?2:r<1?4:r<1.618?5:r<=2.618?6:7;
+  if(!m(0)){const b=parseLab(BASE[rule===4?'4b':rule]);b.rule='R'+rule;return b}
+  const c=R(0,1);let key=String(rule),cond,cat='';
+  if(rule===1){cond=c<.618?'a':c<1?'b':c<=1.618?'c':'d';
+    if(cond==='a'){
+      if(T(2)>=T(1)||T(2)>=T(3))add(':5');
+      if(bt(R(-1,0),1,1.618)&&near(r,.618,.08)&&!exceedEnd(0,4))add(':s5');
+      if(eqPT(0,2)&&R(-1,1)>=1.618*.96&&L(3)>=L(-1)&&T(3)<=T(-1))add(':5','[:c3]');
+      if(eqPT(0,2)&&R(-1,1)<1.618&&L(-1)>L(0)&&(R(3,1)>=1.55||R(5,1)>=1.55))add(':5',':c3');
+      if(eqPT(0,2)&&R(3,1)<1.618&&fast(3))add(':5','(x:c3)');
+      if(differ(0,2)&&!share(0,2)&&notShort(1,-1,3))add(':5');
+    }else if(cond==='b'){add(':5');
+      if(bt(R(-1,0),1,1.618)&&!exceedEnd(0,4))add(':s5');
+      if(share(0,2)&&vert(3,1)&&T(3)<=T(1)&&L(-1)>L(1))add(':sL3');
+      if(share(0,2)&&vert(3,1)&&T(3)<=T(1)&&L(-1)<L(1)&&differ(0,2)&&approach(1,3,.5))add(':c3');
+      if(L(3)<L(1)&&share(0,2)&&L(-1)>L(0)&&notShort(1,-1,3)&&approach(-1,3,.5))add(':c3');
+    }else if(cond==='c'){add(':5');
+      if(near(L(0),L(1),.1)&&eqT(0,1)&&vert(3,1)&&(T(2)>=T(0)||T(2)>=T(1))&&near(r,.382,.1))add('[:c3]');
+      if(vert(3,1)&&(full(3)||retr(3)<=.618)&&near(r,.382,.1)&&L(-3)>L(-2)&&(L(-2)>L(0)||L(-1)>L(0)))add('(:sL3)');
+    }else add(':5');
+  }else if(rule===2){cond=c<.382?'a':c<.618?'b':c<1?'c':c<=1.618?'d':'e';
+    if(cond==='a'){add(':5');if(!exceedEnd(0,4))add(':s5');
+      if(near(Math.min(L(0),L(2))/Math.max(L(0),L(2)),.618,.07)&&eqT(0,2)&&R(-1,1)>=1.55&&L(3)>L(-1)&&T(3)<=T(-1))add('[:c3]');
+      if(eqT(0,2)&&R(3,1)<1.618&&L(-1)>L(0))add('(x:c3)');
+      if(L(-1)>L(0)&&L(0)<L(1)&&notShort(1,-1,3)&&fast(3))add(':c3');
+    }else if(cond==='b'){add(':5');if(!exceedEnd(0,4))add(':s5');
+      if(eqPT(0,2)&&R(-1,1)>=1.55&&L(3)>L(-1)&&T(3)<=T(-1))add('[:c3]');
+      if(eqPT(0,2)&&R(3,1)<1.618&&fast(3))add('(x:c3)');
+      if(share(0,2)&&Math.min(T(0),T(2))/Math.max(T(0),T(2))<=.65&&notShort(1,3,-1)&&approach(1,3,.5))add(':sL3');
+    }else if(cond==='c'){add(':5');if(!exceedEnd(0,4))add(':s5');
+      if(L(-1)>L(0)&&R(-1,1)<2.618&&L(3)<L(1)&&approach(1,3,.5))add(':c3');
+      if(fast(2)&&vert(3,1)&&R(-1,1)<=1.618)add(':sL3');
+      if(R(3,1)>=1.55&&R(-1,1)>=1.55)add(':c3');
+    }else if(cond==='d'){
+      if(T(2)>=T(1)||T(2)>=T(3))add(':5');
+      if(fast(2)&&vert(3,1)&&Math.min(T(0),T(1))/Math.max(T(0),T(1))>=.6&&T(2)>=.6*Math.min(T(0),T(1))&&R(0,1)<=1.382)add(':c3');
+      if(vert(3,1)&&(full(3)||retr(3)<=.618)&&L(-3)>L(-2)&&(L(-2)>L(0)||L(-1)>L(0)))add('(:sL3)');
+      if(L(3)<L(1)&&retr(3)>=.6&&T(1)<T(0)&&T(2)>=T(1))add(':5');
+    }else{add(':5');if(fast(2)&&vert(3,1)&&!share(-1,1))add(':c3')}
+  }else if(rule===3){cond=c<.382?'a':c<.618?'b':c<1?'c':c<1.618?'d':c<=2.618?'e':'f';const r31=R(3,1),r32=R(3,2);
+    if(cond==='a'||cond==='b'){
+      if(r31>2.618){add(':c3','(:s5)');if(R(-1,1)>1.618)drop('s5')}
+      else if(r31>=1.618){if(cond==='a'){add(':s5',':c3',':F3');if(L(-1)>L(3))drop(':c3')}else{add(':c3',':s5')}}
+      else if(r31>=1){if(cond==='a'){add(':F3',':5',':s5');if(L(4)<L(3))drop(':F3');if(T(0)<T(-1)&&T(0)<T(1))drop(':s5')}
+        else{add(':5',':s5',':c3');if(L(-1)>L(1))drop(':c3');if(L(4)<L(3))drop(':5');if(fast(3))drop(':s5')}}
+      else if(L(4)<L(3)){add(':s5',':F3');if(L(5)>L(3))drop(':F3')}
+      else if(fast(3)){add(':5');if(cond==='a')add(':F3');else if(approach(-1,3,.5)&&R(-1,1)<=2.618)add(':c3')}
+      else if(slow(3))add(':s5');
+      if(cond==='a')ext5();
+    }else if(cond==='c'){
+      if(r31>2.618){add(':c3',':sL3');if(R(-1,1)>1.618)drop(':sL3');else if(R(-2,-1)>=.618)drop(':c3')}
+      else if(r31>=1){add(':F3',':c3',':sL3',':s5');if(fast(3))drop(':s5');if(R(-1,1)>1.618)drop(':sL3');else if(retr(-1)>=.618)drop(':c3');if(L(4)<L(3))drop(':F3')}
+      else if(L(4)<L(3)){add(':s5',':c3','(:F3)');if(L(5)>L(3))drop(':F3');if(R(-1,1)>2.618)drop(':s5')}
+      else if(fast(3)){add(':c3',':F3');if(R(-1,1)<1.382||R(-1,1)>2.618)weak(':c3',.2)}
+      else{add(':F3','(:s5)');if(fast(5))drop(':s5')}
+    }else{
+      if(r32>2.618){add(':5',':c3','(:sL3)');if(cond==='d'||cond==='e'){if(R(-1,0)<.618||R(-1,0)>1.618)drop(':sL3')}if(slow(2))drop(':sL3',':c3');if(r31>1.618)drop(':5');if(cond==='f')weak(':c3',.5)}
+      else if(r32>=1.618){if(cond==='d'){add(':c3',':sL3',':5');const rr=R(-1,0);if(rr<.618||rr>1.618)weak(':sL3',.5);else drop(':c3');if(R(4,0)<.618)weak(':5',.5)}
+        else{add(':5',cond==='e'?':c3':'(:c3)');if(slow(2))drop(':c3');if(cond==='f'&&L(3)>L(2))drop(':c3');if(r31>1.618)drop(':5')}}
+      else if(r32>=1){if(cond==='d'){add(':5','(:c3)','[:F3]');if(L(4)>L(3))drop(':c3',':F3')}else{add(':5','(:F3)');if(L(4)>L(3))drop(':F3')}}
+    }
+  }else if(rule===4){cond=c<.382?'a':c<1?'b':c<1.618?'c':c<=2.618?'d':'e';key='4'+cond;const r32=R(3,2);
+    cat=!(r32>=.96)?'':r32<1.618?'i':r32<=2.618?'ii':'iii';
+    const sdrop=()=>{if(T(0)+1<T(-1)&&T(0)+1<T(1))drop(':s5')};
+    if(cond==='a'){
+      if(cat==='i'){if(slow(3)){add(':F3',':s5');if(R(1,-1)<.618)drop(':s5');sdrop()}
+        else if(fast(3)){add(':F3',':c3');if(retr(1)<=.7&&!share(0,2)&&near(R(3,1),1.618,.1)&&(T(0)>T(-1)||T(0)>T(1)))add(':s5');if(!share(0,2))drop(':c3')}
+        else{add(':F3',':s5');sdrop()}}
+      else if(cat==='ii'){if(R(-1,1)>2.618||L(4)>L(3))add(':F3');else if(retr(3)<1)add(':s5')}
+      else if(cat==='iii'){if(R(-1,1)>2.618||full(3))add(':F3');else add(':s5')}
+    }else if(cond==='b'){
+      if(cat==='i'){if(fast(3)){add(':F3',':c3');ext5()}
+        else if(slow(3)){add(':F3',':c3',':s5');ext5();if(R(1,-1)<.618)drop(':s5');if(R(-1,1)>=1.618&&retr(3)<.618)drop(':F3');sdrop()}
+        else if(retr(3)<.618){add(':c3',':sL3',':s5');ext5();if(cov(3,5)<1.618*L(1))drop(':sL3');if(!fast(2))drop(':sL3');sdrop();if(L(-2)>L(-1))drop(':c3')}
+        else{add(':c3',':s5');sdrop();if(L(-2)>L(-1))drop(':c3')}}
+      else if(cat==='ii'){ext5();if(R(-1,1)>2.618)add(':F3',':c3');
+        else if(retr(3)<.618){add(':c3','(:sL3)','(:s5)');if(cov(3,5)<1.618*L(1))drop(':sL3');sdrop();if(slow(2))drop(':sL3')}
+        else{add(':F3',':c3',':sL3',':s5');if(L(1)<Math.min(L(-1),L(3))&&fast(3))drop(':c3');if(R(1,-1)<.618)drop(':s5');sdrop();if(slow(2))drop(':sL3')}}
+      else if(cat==='iii'){ext5();if(R(-1,1)>2.618)add(':c3','(:F3)');
+        else if(R(-1,1)>=1.618&&slow(0)&&T(1)>=1.618*T(0))add(':c3','(:F3)');
+        else if(retr(3)<.618){add(':F3',':c3','(:s5)');sdrop()}
+        else{add(':F3',':c3',':sL3',':s5');if(R(1,-1)<.618)drop(':s5');sdrop()}}
+    }else if(cond==='c'){
+      if(cat==='i')add(':F3',':c3');
+      else if(cat==='ii'){if(fast(2)&&R(3,1)>1.618)add(':c3','(:F3)');else add(':F3',':c3','x:c3')}
+      else if(cat==='iii'){if(fast(2))add(':c3','[:F3]')}
+    }else if(cond==='d'){
+      if(cat==='i'||cat==='ii'){
+        if(fast(2)&&retr(3)<=.618&&cov(3,5)>=1.618*L(1))add(':F3','[:c3]');
+        else if(slow(2))add(':F3',':c3');
+        else add(':F3');}
+      else if(cat==='iii'){if(T(3)<=T(1)&&fast(2)){add(':c3');if(retr(3)>=.618)add(':F3')}else add(':F3',':c3')}
+    }else{
+      if(cat==='i'||cat==='ii'){
+        if(fast(3))add(':F3');
+        else{if(fast(2)&&R(-1,0)<=.618&&retr(3)<=.618&&cov(3,5)>=L(1))add(':F3','[:c3]');else add(':F3');
+          if(r32<=1.618&&!full(3)&&fast(4))add('x:c3');if(R(-1,0)<=.618)add('x:c3')}}
+      else if(cat==='iii'){if(T(3)<=T(1)&&fast(2)){add('x:c3');if(retr(3)>=.618)add(':F3')}}
+    }
+  }else if(rule===5){cond=c<1?'a':c<1.618?'b':c<=2.618?'c':'d';
+    if(cond==='a'){
+      if(fast(1)){
+        if(!share(-2,0)&&L(2)>L(-2)&&differ(-2,0)&&notShort(-1,-3,1))add(':L5');
+        if(L(2)>L(-2)&&L(-4)>L(-3))add(':L5');
+        if(L(2)>L(-2)&&L(-3)>L(-2)&&L(-4)<L(-3))add(':L5');
+        if(L(2)<L(-2))add(':L5');
+        if(L(-2)<L(-1)&&notShort(-1,-3,1)&&retr(2)<=.618&&approach(-3,1,.5))add(':L3');
+        if(bt(R(3,1),.618,1))add(':F3');
+        if(L(3)>L(2)&&R(0,2)>=1.618&&fast(3))add(':F3');
+      }else if(slow(1)){
+        if(L(2)<=.618*span(-1,1)&&L(3)<L(2))add(':F3');
+        if(L(3)>L(2)&&L(2)<=.618*span(-1,1))add(':F3',':c3',':L5');
+        if(L(2)<L(-2))add(':L5');
+        if(R(-1,1)>=.618&&L(3)<L(2)&&fast(3))add(':F3');
+      }
+      if(L(3)>L(2)&&L(4)>L(3)){if(c<.618)add('(:F3)');else add('(:c3)')}
+    }else if(cond==='b'){
+      if(L(3)>L(2)){if(c<1.309){add(':c3')}else add(':F3')}
+      if(R(3,1)>=.6&&near(R(2,0),.618,.08))add(':F3');
+      if(retr(2)<1&&R(3,1)>=.6)add(':F3');
+      if(retr(2)<.618&&share(1,3)&&R(4,2)<=2.618&&notShort(2,0,4)&&fast(4)&&approach(0,4,.5)){add(':c3');weak(':F3',.2)}
+      if(fast(1)&&near(r,1.618,.1)&&retr(2)<.618&&tri())add(':L3');
+      if(fast(1)&&R(1,-1)<=1.618&&near(r,1.618,.1)&&retr(2)<.618&&cov(2,4)>L(0))add(':L5');
+      if(L(-1)<L(0)&&fast(2)&&notShort(0,-2,2)&&approach(-2,2,.5))add('(:sL3)');
+    }else if(cond==='c'){
+      if(bt(R(3,1),.618,1.618)&&R(2,0)<.618&&L(4)>=L(2)&&cov(4,4)>=L(0))add(':F3');
+      if(bt(R(3,2),1.01,1.618))add(':c3');
+      if(fast(2)&&L(-1)<L(0)&&notShort(0,-2,2)&&share(-1,1)&&approach(-2,2,.5))add('(:sL3)');
+      if(retr(2)<.618&&share(1,3)&&L(4)<L(2)&&fast(4)&&approach(0,4,.5))add(':c3');
+      if(fast(1)&&near(r,1.618,.1)&&retr(2)<.618&&tri())add(':L3');
+      if(fast(1)&&near(R(1,0),.618,.1)&&R(1,-1)<=1.618&&near(r,1.618,.1)&&retr(2)<.618&&cov(2,4)>L(0))add(':L5');
+      if(!out.size)add(':F3');
+    }else{
+      if(fast(2)&&L(-2)<L(0)&&approach(-2,2,.5))add('(:sL3)');
+      if(retr(2)<.618&&share(1,3)&&L(4)<L(2)&&fast(4)&&approach(0,4,.5))add(':c3');
+      if(retr(2)<.618&&cov(2,4)>L(0)&&R(-1,0)>=.618)add('(:L3)');
+      if(retr(2)<.618&&cov(2,4)>L(0)&&near(L(-1),L(0),.1)&&T(1)>=T(-1)&&T(0)>T(-1)&&T(0)>T(1))add('[:L5]');
+      if(bt(R(3,2),.618,1)&&R(4,0)<.618&&T(1)<T(0))add('x:c3');
+      if(bt(R(3,2),.618,1)&&R(4,0)>=.618)add(':F3');
+      if(R(3,2)<.618)add(':F3',':c3');
+      if(!out.size)add(':F3');
+    }
+  }else if(rule===6){cond=c<1?'a':c<1.618?'b':c<=2.618?'c':'d';
+    if(cond==='a'){add(':L5');if(retr(2)<.618&&share(0,-2))add(':L3');
+      if(fast(1)&&L(3)<L(2)&&approach(-3,1,.5)&&share(0,-2))add('(:L3)');
+      if(slow(1)&&!exceedEnd(-2,2)&&R(-1,1)>=.618&&L(-2)<L(-1))add(':F3')}
+    else if(cond==='b'){
+      if((T(1)<=T(0)||T(1)<=T(2))&&L(-2)<L(-1))add('x:c3');
+      if((T(1)>=T(0)||T(1)>=T(2))&&near(R(0,1),1.618,.1))add(':F3');
+      if(fast(1)&&(retr(2)<.618||retr(2)>1)&&R(-1,1)>=.618)add(':L5');
+      if(fast(1)&&retr(2)<.618&&R(-1,0)>=.618)add(':L3',':L5');
+      if(slow(1)&&L(2)>L(-1)&&L(2)>L(0))add(':c3');
+      if(fast(2)&&notShort(0,-2,2)&&approach(-2,2,.5))add(':sL3');
+      if(bt(R(3,2),1.01,1.618))weak(':F3',.2);
+    }else if(cond==='c'){add(':F3');
+      if(fast(1)&&retr(2)<.618&&bt(R(-1,0),.618,1.618)&&vert(2,0))add(':L3','(:L5)');
+      if(fast(2)&&share(-1,1)&&notShort(0,-2,2)&&approach(-2,2,.5))add(':sL3');
+      if(bt(R(3,2),1.01,1.618))add('(:c3)');
+    }else{
+      if((T(0)-1<=T(1)||T(2)-1<=T(1))&&!(T(1)<T(0)&&T(1)<T(2)))add(':F3');
+      if(retr(2)<.618&&cov(2,4)>L(0))add('(:L3)','[:L5]');
+      if(fast(2)&&share(-1,1)&&notShort(0,-2,2)&&approach(-2,2,.5))add(':sL3');
+    }
+  }else{cond=c<1?'a':c<1.618?'b':c<=2.618?'c':'d';
+    if(cond==='a'){add(':L5');if(retr(2)<.618&&L(-2)<L(-1)&&share(-2,0))add('(:L3)')}
+    else if(cond==='b'){
+      if(R(0,1)>=.618&&bt(R(3,2),1,2.618)){add(':c3');if(retr(3)>.618)add(':F3')}
+      if(R(1,0)<=.7&&(retr(2)<.618||retr(2)>1)&&vert(2,0))add(':L3',':L5');
+      if(bt(retr(2),.618,1))add(':c3');
+      if(fast(2)){add(':L5');if(L(-1)<L(0)&&notShort(0,-2,2)&&approach(-2,2,.5))add(':sL3')}
+    }else if(cond==='c'){
+      if(T(1)>=T(0)||T(1)>=T(2))add(':F3');
+      if(vert(2,0)&&L(-4)>L(-2))add(':L3');
+      if(vert(2,0)&&R(-2,0)>=1.618&&R(-2,2)>=.618)add(':L5');
+      if(fast(2)&&approach(-2,2,.5)&&L(0)>L(-2))add(':sL3');
+      if(fast(1)&&R(2,0)>=1.618)add(':L5');
+    }else{
+      if((T(0)-1<=T(1)||T(2)-1<=T(1))&&!(T(1)<T(0)&&T(1)<T(2)))add(':F3');
+      if((T(1)<=T(0)||T(1)<=T(2))&&R(-2,-1)>=1.618&&L(-1)<L(0)&&L(1)<.618*span(-2,0))add('x:c3');
+      if(T(1)<=T(0)||T(1)<=T(2))add(':c3');
+      if(fast(1)&&eqPT(-1,1)&&R(2,0)>=1.618&&!share(-1,1))add(':L5');
+      if(retr(2)<.618&&L(2)>L(0)&&R(-1,0)<=1.618&&share(-1,1)){add('(:L3)');if(eqP(-1,1))add(':L5')}
+      if(retr(2)<.618&&bt(R(2,0),.618,1.618)&&L(-1)<L(0)&&R(-1,0)<=1.618)add('x:c3');
+      if(fast(2)&&retr(3)<=.618&&L(-1)<L(0)&&share(-1,1)&&notShort(0,-2,2)&&approach(-2,2,.5))add(':sL3');
+    }
+  }
+  let res=[...out].map(([l,w])=>({l,w}));
+  if(!res.length)res=parseLab(BASE[rule===4?(BASE[key]?key:'4b'):rule]);
+  res.rule=`R${rule}${cond||''}${cat?'-'+cat:''}`;return res;
+}
+const BASE5=new Set([':5',':s5',':L5']),BASE3=new Set([':3',':F3',':c3',':sL3',':L3','x:c3']);
+/* 구조 비용: 필요한 기본 구조(:5/:3)가 목록에 있으면 그 가중치만큼 싸고, 없으면 비쌈 */
+function labCost(w,need){if(!w.lab)return null;const S5=need==='5'?BASE5:BASE3;let best=0;for(const o of w.lab)if(S5.has(o.l))best=Math.max(best,o.w);return best?(1-best)*1.2:1.6}
+/* 위치 표시자(F3, c3, L5 …)가 패턴 시리즈(그림 4-3)와 맞으면 보너스 */
+const SERIESPOS={impulse:[':5',':F3',null,':F3',':L5'],terminal:[':F3',':c3',':c3',':sL3',':L3'],zigzag:[':5',':F3',null],flat:[':F3',':c3',null],triangle:[':F3',':c3',':c3',null,null]};
+function posBonus(w,type){const ps=SERIESPOS[type];if(!ps)return 0;let b=0;w.forEach((x,i)=>{if(!x.lab)return;const want=ps[i];
+  if(want){const o=x.lab.find(o=>o.l===want);if(o)b+=.12*o.w}else if(i===w.length-1){if(x.lab.some(o=>/:(L|s)[35]/.test(o.l)))b+=.08}});return b}
+
 function chkImpulse(w,term){
   const L=w.map(x=>x.len),d=w[0].dir;let c=0;
   for(let i=0;i<5;i++)c+=scost(w[i],term?'3':(i%2?'3':'5'));if(!isFinite(c))return null;
@@ -419,7 +648,7 @@ function absorb(waves){
   nw.p5=Math.min(a.p5,c.p5)>.5?.7:.5;waves.splice(bi-1,3,nw);return true;
 }
 function parse(thr){
-  const mono=monowaves(thr);
+  const mono=monowaves(thr);for(let i=0;i<mono.length;i++)mono[i].lab=preRules(mono,i);
   let waves=mono.slice();const cache=new Map(),TH=[1,0,-.6];let phase=0;
   for(let iter=0;iter<4000;iter++){
     const cands=[],N=waves.length;
@@ -427,7 +656,7 @@ function parse(thr){
       const w=waves.slice(i,i+n),tent=i+n===N,key=w.map(x=>x.id).join(',')+(tent?'T':'');
       let rs=cache.get(key);
       if(!rs){rs=[];const fs=n===3?[chkZigzag,chkFlat,chkComplex]:[x=>chkImpulse(x,false),x=>chkImpulse(x,true),chkTriangle,chkComplex];
-        for(const f of fs){const r=f(w);if(r&&r.score>=-1){r.simFail=simPen(w)<0;if(tent){r.score-=.6;r.tent=true}rs.push(r)}}cache.set(key,rs)}
+        for(const f of fs){const r=f(w);if(r)r.score+=posBonus(w,r.type);if(r&&r.score>=-1){r.simFail=simPen(w)<0;if(tent){r.score-=.6;r.tent=true}rs.push(r)}}cache.set(key,rs)}
       const ml=Math.max(...w.map(x=>x.lvl));for(const r of rs)if(r.score>=TH[phase]&&(phase||!r.simFail))cands.push({i,n,r,ml,dur:w[n-1].e-w[0].s})}
     if(!cands.length){if(phase<TH.length-1){phase++;continue}if(absorb(waves)){phase=0;continue}break}
     phase=0;
@@ -461,10 +690,10 @@ function analyze(){
   if(S.opt.thr==='auto'){let mx=-Infinity,mn=Infinity;const r=S.bars.filter(b=>b.h!=null&&b.l!=null).map(b=>{mx=Math.max(mx,b.h);mn=Math.min(mn,b.l);return b.h-b.l}).sort((a,b)=>a-b);
     S.thr=r.length&&mx>mn?r[r.length>>1]/(mx-mn)*100:0}else S.thr=S.opt.thr;
   let ft=S.thr;if(monowaves(ft).length>3000)ft=Math.max(ft,thrFor(3000));S.autoThr=ft>S.thr?ft:null;
-  S.fine=parse(ft);S.big=bigParse();
-  S.x0=-2;S.x1=P.length+3;summary();render();
+  S.fine=parse(ft);S.big=bigParse();{const tg=Math.round(Math.sqrt(S.big.mono.length*S.fine.mono.length));S.mid=tg>S.big.mono.length*1.4&&tg<S.fine.mono.length*.75?parse(Math.max(S.thr,thrFor(tg))):S.fine}
+  S.x0=-2;S.x1=xEnd();summary();render();
 }
-const EMPTY={mono:[],roots:[],nodes:[],thr:0},V=()=>(S.opt.depth==='big'?S.big:S.fine)||EMPTY, DL=()=>S.opt.depth==='big'?1:S.opt.depth;
+const EMPTY={mono:[],roots:[],nodes:[],thr:0},V=()=>(S.opt.depth==='big'?S.big:S.opt.depth==='mid'?S.mid:S.fine)||EMPTY, DL=()=>S.opt.depth==='big'||S.opt.depth==='mid'?1:S.opt.depth;
 
 /* ---------- 종합 해석 (10장 논리 규칙·6장 확인 규칙) ---------- */
 function reached(level,from,toward){for(let k=from+1;k<P.length;k++)if((P[k].p-level)*toward>=0)return k;return -1}
@@ -503,9 +732,54 @@ function implication(n){
   if(lv!=null){const tw=Math.sign(lv-n.pe)||1,hit=reached(lv,n.e,tw),f=fmtP(lv,rng);
     st=mode==='must'?(hit>=0?`기준가 ${f} — 이미 도달했습니다(${S.bars[P[hit].bar]?.d}).`:`기준가 ${f} — 아직 도달하지 않았습니다.`)
       :(hit>=0?`한계가 ${f} — 이미 넘어섰습니다. 해석을 다시 보거나 삼각형·터미널이 진행 중일 수 있습니다.`:`한계가 ${f} — 아직 지켜지고 있습니다.`)}
-  return{txt,st};
+  return{txt,st,lv,mode};
 }
 const SERIES=[['5 3 5 3 5','임펄스 5파가 막 끝났을 수 있습니다. 반대 방향 조정을 대비할 구간입니다.'],['5 3 5 3','임펄스의 4파 조정 중일 가능성 — 5파가 하나 더 남았을 수 있습니다.'],['3 3 5','플랫(3-3-5)이 끝났을 수 있습니다.'],['5 3 5','지그재그(5-3-5) 또는 임펄스의 1-2-3파 진행 중입니다. 앞에 :5 :3이 더 있으면 임펄스 끝일 수 있습니다.'],['3 3','조정(:3)이 이어지고 있어 복합 조정이나 삼각형이 만들어지는 중일 수 있습니다.'],['5 3','임펄스의 2파 또는 지그재그의 b파 진행 중일 가능성 — :5 방향으로 한 번 더 움직일 차례입니다.']];
+/* ---------- 예상 경로 (10장 논리 규칙 + 12장 진행 목표: 피보나치 비율·시간 교대) ----------
+   마지막 큰 파동들의 구조 시리즈와 마지막 확정 패턴의 의미에서 다음 움직임의 목표 구간을 그림.
+   path: 주 경로(점들), alt: 대안 경로, bands: 목표 가격대 */
+function makeProj(R){
+  const rs=R.roots;if(!rs||rs.length<1||!P.length)return null;
+  const st=w=>w.st||(w.p5>=.5?'5':'3'),z=rs[rs.length-1],E=z.pe,tE=z.e,endDir=z.kids?z.kids[z.kids.length-1].dir:z.dir,nx=-endDir;
+  const out={paths:[],bands:[],notes:[],span:0},pt=(dt,dp)=>[tE+Math.max(2,Math.round(dt)),E+dp];
+  const band=(p0,p1,dt,lab)=>out.bands.push({t0:tE,t1:tE+Math.max(4,Math.round(dt)),p0:Math.min(p0,p1),p1:Math.max(p0,p1),lab});
+  const path=(pts,lab,alt)=>out.paths.push({pts:[[tE,E],...pts],lab,alt:!!alt});
+  const seq=rs.slice(-5).map(st).join(' '),ends=q=>(' '+seq).endsWith(' '+q);
+  const corr=(len,dur,why)=>{/* 조정: 38.2~61.8% 되돌림, a-b-c */
+    path([pt(dur*.25,nx*len*.382),pt(dur*.38,nx*len*.236),pt(dur*.618,nx*len*.618)],'조정 a-b-c');
+    band(E+nx*len*.382,E+nx*len*.618,dur*.618,'되돌림 38.2~61.8%');out.notes.push(why)};
+  const imp=(len,dur,why,alt)=>{/* 다음 :5 다리: 1배~1.618배 */
+    path([pt(dur*.4,nx*len*.618),pt(dur*.55,nx*len*.382),pt(dur,nx*len)],'다음 :5 (=1배)');
+    path([pt(dur*1.618,nx*len*1.618)],'연장 시 1.618배',true);
+    band(E+nx*len,E+nx*len*1.618,dur*1.618,'1~1.618배');out.notes.push(why)};
+  if(z.pat){const p=z.pat,ty=p.type,tag=p.tent?' (미확정 패턴 기준)':'';
+    if(ty==='impulse'){corr(z.len,z.dur,'임펄스가 끝났다고 보면 반대 방향으로 전체의 38.2~61.8%를 되돌리는 조정이 옵니다'+tag+'.');}
+    else if(ty==='terminal'){const dt=Math.max(3,z.dur*.5);path([pt(dt,z.ps-E)],'터미널 완전 되돌림');band(z.ps,z.ps-nx*z.len*.1,dt,'시작점까지');out.notes.push(`터미널 뒤에는 패턴 시간의 절반(약 ${Math.round(dt)}개 점) 안에 시작점까지 되돌려야 합니다${tag}.`)}
+    else if(ty==='triangle'){const wide=Math.max(...z.kids.map(k=>k.len)),run=p.variant.includes('러닝'),lim=p.limiting;
+      const lo=wide*(p.variant.startsWith('확장')?.5:.75),hi=wide*(run?2.618:p.variant.includes('불규칙')?1.618:1.25),dt=Math.max(4,z.dur*.4);
+      path([pt(dt,nx*wide*(p.variant.startsWith('확장')?.618:1))],'삼각형 분출');if(lim)path([pt(dt,nx*wide),pt(dt*2,nx*wide*.3)],'분출 후 되돌림',true);
+      band(E+nx*lo,E+nx*hi,dt,'분출 폭');out.notes.push(`삼각형 분출: e파 반대 방향으로 가장 큰 다리의 ${Math.round(lo/wide*100)}~${Math.round(hi/wide*100)}%${lim?'. 제한형이라 분출 뒤 시작점 쪽으로 돌아오는 것이 정상':'. 비제한형이라 첫 목표 뒤 더 멀리 갈 수 있음'}${tag}.`)}
+    else{const prev=[...rs].reverse().find(w=>w!==z&&st(w)==='5'&&w.dir===nx);let len=prev?prev.len:z.kids[0].len,dur=prev?prev.dur:z.kids[0].dur;
+      const im=implication(z);if(im.lv!=null&&im.mode==='must'&&(im.lv-E)*nx>len)len=(im.lv-E)*nx;
+      imp(len,dur,`조정(${lbl(p)})이 끝났다고 보면 추세 방향으로 ${prev?'직전 :5 파동':'이 조정의 첫 다리'}의 1~1.618배를 기대합니다${im.lv!=null&&im.mode==='must'?'(패턴이 요구하는 기준가까지 포함)':''}${tag}.`)}
+  }else if(ends('5 3 5 3')){const w1=rs[rs.length-4],w3=rs[rs.length-2],cap=w3.len<w1.len?w3.len*.99:Infinity,a=Math.min(w1.len*.618,cap),b=Math.min(w1.len,cap);
+    path([pt(w1.dur*.6,nx*a*.6),pt(w1.dur*.75,nx*a*.35),pt(w1.dur,nx*b)],'5파');band(E+nx*a,E+nx*b,w1.dur,'5파 0.618~1배(1파 기준)');
+    out.notes.push('임펄스 4파로 보면 남은 5파는 1파의 0.618~1배'+(cap<Infinity?'이고, 3파가 1파보다 짧으므로 3파보다 짧아야 합니다':'')+'.')}
+  else if(ends('5 3 5')){const A=rs[rs.length-3],span=Math.abs(E-A.ps),T=z.e-A.s;
+    corr(span,T,'지그재그(5-3-5)가 끝났다고 보면 전체의 38.2~61.8%를 되돌립니다.');
+    const w1=A;path([pt(z.dur*.5,nx*z.len*.382),pt(z.dur*.5+w1.dur,nx*z.len*.382-nx*w1.len)],'대안: 임펄스 4-5파',true);
+    out.notes.push('대안: 임펄스 1-2-3파라면 3파의 38.2% 조정(4파) 뒤 1파만큼의 5파가 이어집니다.')}
+  else if(ends('3 3 5')){const A=rs[rs.length-3];corr(Math.abs(E-A.ps),z.e-A.s,'플랫(3-3-5)이 끝났다고 보면 반대 방향 움직임이 시작됩니다.')}
+  else if(ends('5 3')){const w=rs[rs.length-2];imp(w.len,w.dur,'2파(또는 b파)로 보면 다음 :5 다리는 직전 :5의 1배(지그재그 c) ~ 1.618배(임펄스 3파)입니다.')}
+  else{const dur=z.dur*.8;path([pt(dur,nx*z.len*.618)],'다음 다리');band(E+nx*z.len*.382,E+nx*z.len*.786,dur,'38.2~78.6%');
+    out.notes.push('구조가 아직 표준 시리즈와 맞지 않아 조정(:3)이 이어지는 것으로 보고 마지막 다리의 38.2~78.6% 되돌림을 그렸습니다.')}
+  const done=[...rs].reverse().find(w=>w.pat&&!w.pat.tent);if(done&&done!==z){const im=implication(done);if(im.lv!=null&&im.mode==='must'&&reached(im.lv,done.e,Math.sign(im.lv-done.pe)||1)<0){out.paths.push({pts:[[tE,E],[tE+Math.max(4,Math.round(done.dur*.5)),im.lv]],lab:'앞 패턴 기준가',alt:true});out.notes.push(`단, 앞의 확정 패턴(${lbl(done.pat)})이 요구하는 기준가 ${fmtP(im.lv,Math.abs(done.hi-done.lo))}에 아직 닿지 않았으므로 그쪽으로 먼저 갈 가능성도 열어 두세요.`)}}
+  for(const p of out.paths)for(const[t]of p.pts)out.span=Math.max(out.span,t-(P.length-1));
+  for(const b of out.bands)out.span=Math.max(out.span,b.t1-(P.length-1));
+  return out;
+}
+const proj=R=>R&&R.roots?(R.proj===undefined?(R.proj=makeProj(R)):R.proj):null;
+const xEnd=()=>P.length+3+(S.opt.path&&proj(V())?Math.ceil(proj(V()).span*1.06)+4:0);
 const lbl=p=>(p.type==='double'||p.type==='triple'?'':TYPES[p.type][0]+' · ')+p.variant.replace(/\s*\(.*\)/,'');
 function summary(){
   const B=S.big,el=$('#sum');if(!B||!P.length){el.innerHTML='';return}
@@ -524,6 +798,7 @@ function summary(){
   <ol class="chips">${chips}</ol>
   ${imp}
   <h3>지금 위치</h3><p>현재가 ${esc(fmtP(last,rng))}. ${!done?'아직 확인까지 끝난 큰 패턴이 없습니다.':after.length?`마지막 확정 패턴 뒤로 ${after.length}개 구간이 아직 하나의 패턴으로 묶이지 않았습니다.`:''} ${hint?esc(hint[1]):'최근 구조가 표준 시리즈와 아직 맞지 않아 패턴 진행 중으로 봐야 합니다.'}${tent.length?' 점선 패턴은 뒤따르는 파동이 없어 아직 확정되지 않았습니다.':''}</p>
+  ${(()=>{const pj=proj(B);if(!pj)return'';const rng2=rng;return`<h3>예상 경로</h3><p>${pj.notes.map(esc).join(' ')}</p><ul class="pj">${pj.bands.map(b=>`<li>${esc(b.lab)}: ${esc(fmtP(b.p0,rng2))} ~ ${esc(fmtP(b.p1,rng2))} <small>(약 ${Math.max(1,Math.round((b.t1-B.roots[B.roots.length-1].e)/(S.opt.mode==='hl'?2:1)))}봉 안)</small></li>`).join('')}</ul>`})()}
   <p class="note">자동 해석입니다. 책의 규칙을 기계적으로 적용한 결과라 해석이 여러 개 가능한 구간(패턴 중간)에서는 틀릴 수 있습니다.</p>`;
 }
 /* ---------- 그리기 ---------- */
@@ -537,7 +812,9 @@ function draw(){
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
   if(!P.length)return;
   const l=10,r=66,t=14,b=26,k0=Math.max(0,Math.floor(S.x0)),k1=Math.min(P.length-1,Math.ceil(S.x1));
-  let mn=Infinity,mx=-Infinity;for(let k=k0;k<=k1;k++){mn=Math.min(mn,P[k].p);mx=Math.max(mx,P[k].p)}if(!(mx>mn)){mx=mn+1}
+  let mn=Infinity,mx=-Infinity;for(let k=k0;k<=k1;k++){mn=Math.min(mn,P[k].p);mx=Math.max(mx,P[k].p)}
+  const PJ=S.opt.path?proj(V()):null;if(PJ&&S.x1>P.length-1){for(const p of PJ.paths)for(const[t,v]of p.pts)if(t>=S.x0&&t<=S.x1+20){mn=Math.min(mn,v);mx=Math.max(mx,v)}for(const b of PJ.bands)if(b.t0<=S.x1){mn=Math.min(mn,b.p0);mx=Math.max(mx,b.p1)}}
+  if(!(mx>mn)){mx=mn+1}
   const pad=(mx-mn)*.08;mn-=pad;mx+=pad;
   const X=v=>l+(v-S.x0)/(S.x1-S.x0)*(W-l-r),Y=p=>t+(mx-p)/(mx-mn)*(H-t-b);G={X,Y,W,H,l,r,t,b,mn,mx};
   const ink=css('--ink'),mute=css('--mute'),line=css('--line');
@@ -558,7 +835,16 @@ function draw(){
       ctx.font='12px "IBM Plex Sans KR",sans-serif';const tw=ctx.measureText(tag).width+12,xx=Math.min(Math.max(x-tw/2,l),W-r-tw);
       ctx.fillStyle=css('--bg');ctx.fillRect(xx,y-13,tw,19);ctx.strokeStyle=col;ctx.lineWidth=1;ctx.strokeRect(xx,y-13,tw,19);ctx.fillStyle=col;ctx.textAlign='left';ctx.fillText(tag,xx+6,y+1)}
     ctx.globalAlpha=1}
+  if(S.opt.struct&&S.opt.mono){const ms=V().mono.filter(m=>m.e>=S.x0&&m.e<=S.x1);if(ms.length<=90){ctx.font='10px ui-monospace,monospace';ctx.fillStyle=mute;ctx.textAlign='center';
+    for(const m of ms){if(!m.lab)continue;const top=[...m.lab].sort((a,b)=>b.w-a.w).slice(0,2).map(o=>o.w<.3?`[${o.l}]`:o.w<1?`(${o.l})`:o.l).join(' ');ctx.fillText(top,X(m.e),Y(m.pe)+(m.dir>0?-40:46))}}}
   if(S.opt.struct){ctx.font='12px ui-monospace,monospace';ctx.textAlign='center';V().roots.forEach(w=>{if(w.e<S.x0||w.e>S.x1)return;const s=w.st?':'+w.st:(w.p5>=.5?':5?':':3?');ctx.fillStyle=ink;ctx.fillText(s,X(w.e),Y(w.pe)+(w.dir>0?-22:30))})}
+  if(PJ){const acc=css('--acc');ctx.save();ctx.beginPath();ctx.rect(l,0,W-l-r,H);ctx.clip();
+    for(const b of PJ.bands){const x0=X(b.t0),x1=X(b.t1),y0=Y(b.p1),y1=Y(b.p0);ctx.fillStyle=acc;ctx.globalAlpha=.1;ctx.fillRect(x0,y0,x1-x0,y1-y0);ctx.globalAlpha=.5;ctx.strokeStyle=acc;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.strokeRect(x0,y0,x1-x0,y1-y0);ctx.setLineDash([]);
+      ctx.globalAlpha=.85;ctx.fillStyle=acc;ctx.font='11px "IBM Plex Sans KR",sans-serif';ctx.textAlign='left';ctx.fillText(b.lab,x0+5,y0+13)}
+    for(const p of PJ.paths){ctx.globalAlpha=p.alt?.45:.95;ctx.strokeStyle=acc;ctx.lineWidth=p.alt?1.5:2.4;ctx.setLineDash(p.alt?[3,4]:[8,5]);ctx.beginPath();p.pts.forEach(([t,v],i)=>i?ctx.lineTo(X(t),Y(v)):ctx.moveTo(X(t),Y(v)));ctx.stroke();ctx.setLineDash([]);
+      const[te,ve]=p.pts[p.pts.length-1];ctx.fillStyle=acc;ctx.beginPath();ctx.arc(X(te),Y(ve),3.5,0,7);ctx.fill();
+      ctx.font=(p.alt?'11px':'600 12px')+' "IBM Plex Sans KR",sans-serif';ctx.textAlign='left';const tx=`${p.lab} ${fmtP(ve,mx-mn)}`,tw=ctx.measureText(tx).width;ctx.fillText(tx,X(te)+6+tw>W-r?X(te)-tw-6:X(te)+6,Y(ve)<t+48?Y(ve)+16:Y(ve)+(p.pts.length>1&&ve<p.pts[p.pts.length-2][1]?16:-6))}
+    ctx.restore();ctx.globalAlpha=1;const xn=X(P.length-1);if(xn>l&&xn<W-r){ctx.strokeStyle=line;ctx.setLineDash([2,4]);ctx.beginPath();ctx.moveTo(xn,t);ctx.lineTo(xn,H-b);ctx.stroke();ctx.setLineDash([])}}
   if(S.hover){const n=S.hover;ctx.strokeStyle=TYPES[n.pat.type][1];ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.strokeRect(X(n.s),Y(n.hi),X(n.e)-X(n.s),Y(n.lo)-Y(n.hi));ctx.setLineDash([])}
 }
 let raf=0;const render=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{draw();list()})};
@@ -577,7 +863,7 @@ $('#rows').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]')
 /* ---------- 상호작용 ---------- */
 const ptrs=new Map();let drag=null,pinch=null;
 const tAt=px=>S.x0+(px-G.l)/(G.W-G.l-G.r)*(S.x1-S.x0);
-function zoomAt(tc,f){const nx0=tc-(tc-S.x0)*f,nx1=tc+(S.x1-tc)*f;if(nx1-nx0<8||nx1-nx0>P.length*1.5+20)return;S.x0=nx0;S.x1=nx1;render()}
+function zoomAt(tc,f){const nx0=tc-(tc-S.x0)*f,nx1=tc+(S.x1-tc)*f;if(nx1-nx0<8||nx1-nx0>xEnd()*1.5+20)return;S.x0=nx0;S.x1=nx1;render()}
 cv.addEventListener('wheel',e=>{e.preventDefault();const rc=cv.getBoundingClientRect();zoomAt(tAt(e.clientX-rc.left),e.deltaY>0?1.15:1/1.15)},{passive:false});
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,e.clientX);if(ptrs.size===2){const v=[...ptrs.values()];pinch={d:Math.abs(v[0]-v[1]),x0:S.x0,x1:S.x1};drag=null}else drag={x:e.clientX,x0:S.x0,x1:S.x1,moved:false}});
 cv.addEventListener('pointermove',e=>{const rc=cv.getBoundingClientRect();
@@ -588,7 +874,7 @@ cv.addEventListener('pointermove',e=>{const rc=cv.getBoundingClientRect();
 const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&!drag.moved){const rc=cv.getBoundingClientRect();hoverAt(e.clientX-rc.left,e.clientY-rc.top)}drag=null};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 cv.addEventListener('pointerleave',()=>{if(!drag){S.hover=null;tip.style.display='none';render()}});
-cv.addEventListener('dblclick',()=>{S.x0=-2;S.x1=P.length+3;render()});
+cv.addEventListener('dblclick',()=>{S.x0=-2;S.x1=xEnd();render()});
 function hoverAt(x,y){
   if(!G.X)return;const tc=tAt(x);let best=null;
   for(const n of V().nodes){if(!visible(n)||tc<n.s||tc>n.e)continue;const yh=G.Y(n.hi)-8,yl=G.Y(n.lo)+8;if(y<yh||y>yl)continue;if(!best||n.e-n.s<best.e-best.s)best=n}
@@ -603,16 +889,17 @@ function hoverAt(x,y){
   tip.style.display='block';const tw=tip.offsetWidth,th=tip.offsetHeight;
   tip.style.left=Math.min(Math.max(8,x+14),G.W-tw-8)+'px';tip.style.top=(y+th+20>G.H?y-th-12:y+16)+'px';
 }
-$('#zIn').onclick=()=>zoomAt((S.x0+S.x1)/2,1/1.3);$('#zOut').onclick=()=>zoomAt((S.x0+S.x1)/2,1.3);$('#zAll').onclick=()=>{S.x0=-2;S.x1=P.length+3;render()};
+$('#zIn').onclick=()=>zoomAt((S.x0+S.x1)/2,1/1.3);$('#zOut').onclick=()=>zoomAt((S.x0+S.x1)/2,1.3);$('#zAll').onclick=()=>{S.x0=-2;S.x1=xEnd();render()};
 
 /* ---------- 컨트롤 ---------- */
-function syncUI(){$('#optMono').checked=S.opt.mono;$('#optStruct').checked=S.opt.struct;$('#optDepth').value=S.opt.depth;$('#optMode').value=S.opt.mode;$('#optThr').value=S.opt.thr==='auto'?'':S.opt.thr;
+function syncUI(){$('#optMono').checked=S.opt.mono;$('#optStruct').checked=S.opt.struct;$('#optPath').checked=S.opt.path;$('#optDepth').value=S.opt.depth;$('#optMode').value=S.opt.mode;$('#optThr').value=S.opt.thr==='auto'?'':S.opt.thr;
   document.querySelectorAll('[data-t]').forEach(c=>c.checked=S.opt.types[c.dataset.t])}
 $('#tools').addEventListener('change',e=>{const el=e.target;
   if(el.dataset.t){S.opt.types[el.dataset.t]=el.checked;S.hover=null;render()}
   else if(el.id==='optMono'){S.opt.mono=el.checked;render()}
   else if(el.id==='optStruct'){S.opt.struct=el.checked;render()}
-  else if(el.id==='optDepth'){S.opt.depth=el.value==='big'?'big':+el.value;S.hover=null;render()}
+  else if(el.id==='optPath'){S.opt.path=el.checked;if(el.checked)S.x1=Math.max(S.x1,xEnd()-3);else S.x1=Math.min(S.x1,P.length+3);render()}
+  else if(el.id==='optDepth'){S.opt.depth=isNaN(+el.value)?el.value:+el.value;S.hover=null;S.x1=Math.max(S.x1,xEnd()-3);render()}
   else if(el.id==='optMode'){S.opt.mode=el.value;load(S.bars)}
   else if(el.id==='optThr'){const v=el.value.trim();S.opt.thr=v===''||isNaN(+v)?'auto':Math.max(0,+v);load(S.bars)}
   save()});
