@@ -122,7 +122,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 <div class="manBar" id="manBar" hidden>
   <label class="sel">패턴<select id="manType"><option value="impulse">임펄스 (1-5)</option><option value="terminal">터미널 (1-5)</option><option value="zigzag">지그재그 (a-c)</option><option value="flat">플랫 (a-c)</option><option value="triangle">삼각형 (a-e)</option></select></label>
   <span id="manHint" class="hint"></span>
-  <button class="btn" id="manUndo" type="button">되돌리기</button><button class="btn" id="manClear" type="button">지우기</button><button class="btn pri" id="manDone" type="button">끝내기</button>
+  <button class="btn" id="manPrev" type="button" title="마지막 점을 이전 꼭짓점으로">◀</button><button class="btn" id="manNext" type="button" title="마지막 점을 다음 꼭짓점으로">▶</button><button class="btn" id="manUndo" type="button">되돌리기</button><button class="btn" id="manClear" type="button">지우기</button><button class="btn pri" id="manDone" type="button">끝내기</button>
 </div>
 <div class="chartWrap" id="wrap">
   <canvas id="cv"></canvas>
@@ -928,17 +928,28 @@ function manEval(){
   else pj=nextProj(t,w);
   return{items,res,full,pj,w};
 }
+/* 꼭짓점 후보: 촘촘한 모노웨이브의 끝점(실제 고점·저점). 탭한 곳에서 화면상 가장 가까운 후보에 붙임 */
+function manPivots(){const m=(S.fine||EMPTY).mono,o=new Map();for(const w of m){o.set(w.s,null);o.set(w.e,null)}
+  const ks=[...o.keys()].sort((a,b)=>a-b);return ks.map((k,i)=>{const pv=ks[i-1],nx=ks[i+1],ref=pv!=null?P[pv].p:nx!=null?P[nx].p:P[k].p;return{k,hi:P[k].p>=ref}})}
 function manAt(x,y){if(!G.X||!P.length)return;const q=S.man.pts,need=NEED[S.man.type];if(q.length>need){$('#manHint').textContent='다 찍었습니다. 되돌리기나 지우기를 누르세요.';return}
-  const tc=tAt(x),u=(S.x1-S.x0)/(G.W-G.l-G.r)*14,a=Math.max(0,Math.floor(tc-u)),b=Math.min(P.length-1,Math.ceil(tc+u));if(b<a)return;
+  /* 탭한 곳 좌우 약 25px 안에서 가장 높은 고점 또는 가장 낮은 저점 — 고점/저점은 앞 점과 번갈아 가도록 */
+  const last=q.length?q[q.length-1]:-1,tc=tAt(x),u=Math.max(2,(S.x1-S.x0)/(G.W-G.l-G.r)*25),a=Math.max(last+1,Math.floor(tc-u)),b=Math.min(P.length-1,Math.ceil(tc+u));
+  if(b<a){$('#manHint').textContent='앞 점보다 오른쪽(나중)을 탭하세요.';return}
   let lo=a,hi=a;for(let k=a;k<=b;k++){if(P[k].p<P[lo].p)lo=k;if(P[k].p>P[hi].p)hi=k}
-  let k=Math.abs(G.Y(P[lo].p)-y)<Math.abs(G.Y(P[hi].p)-y)?lo:hi;
-  if(q.length){const last=q[q.length-1];if(k<=last){$('#manHint').textContent='앞 점보다 오른쪽(나중)을 탭하세요.';return}
-    /* 방향이 번갈아야 함: 직전 파동과 같은 방향이면 반대쪽 극점으로 */
-    if(q.length>=2){const pd=Math.sign(P[last].p-P[q[q.length-2]].p);if(Math.sign(P[k].p-P[last].p)===pd)k=pd>0?lo:hi;if(k<=last)return}}
-  q.push(k);if(S.opt.path)S.x1=Math.max(S.x1,xEnd()-3);manUI();render()}
+  let want;if(q.length>=2)want=P[last].p>P[q[q.length-2]].p?'lo':'hi';
+  else if(q.length===1){/* 시작점이 주변보다 낮으면 저점 → 다음은 고점 */let s2=0,c=0;for(let k=last+1;k<=Math.min(P.length-1,last+20);k++){s2+=P[k].p;c++}want=c&&s2/c>P[last].p?'hi':'lo'}
+  else want=Math.abs(G.Y(P[lo].p)-y)<Math.abs(G.Y(P[hi].p)-y)?'lo':'hi';
+  /* 그 종류의 실제 꼭짓점(모노웨이브 끝점) 중 화면에서 탭한 곳과 가장 가까운 것 */
+  let pick=want==='lo'?lo:hi,bd=Infinity;for(const c of manPivots()){if(c.k<a||c.k>b||(c.hi?'hi':'lo')!==want)continue;const dd=Math.hypot(G.X(c.k)-x,G.Y(P[c.k].p)-y);if(dd<bd){bd=dd;pick=c.k}}
+  q.push(pick);if(S.opt.path)S.x1=Math.max(S.x1,xEnd()-3);manUI();render()}
+/* 마지막 점을 이전/다음 같은 종류(고점↔고점, 저점↔저점) 꼭짓점으로 옮기기 */
+function manNudge(step){const q=S.man.pts;if(!q.length)return;const k=q[q.length-1],prev=q.length>1?q[q.length-2]:-1,isHi=q.length>1?P[k].p>P[prev].p:(q.length===1&&manPivots().find(c=>c.k===k)||{hi:false}).hi;
+  const cs=manPivots().filter(c=>c.hi===isHi&&c.k>prev);const i=cs.findIndex(c=>c.k===k);let j=i<0?cs.findIndex(c=>c.k>k)-(step<0?1:0):i+step;if(j<0||j>=cs.length)return;
+  q[q.length-1]=cs[j].k;manUI();render()}
 function manUI(){const t=S.man.type,need=NEED[t],n=S.man.pts.length;
   $('#manBar').hidden=!S.man.on;$('#manBtn').classList.toggle('pri',S.man.on);$('#manType').value=t;
-  $('#manHint').textContent=n===0?'차트에서 시작점(0)을 탭하세요.':n<=need?`다음: ${LABS[t][n-1]} 끝을 탭하세요 (${n-1}/${need})`:'완료 — 아래 검사 결과를 보세요.';
+  const lp=n?S.manLast=`${['0',...LABS[t]][n-1]}: ${S.bars[P[S.man.pts[n-1]].bar]?.d??''} · ${fmtP(P[S.man.pts[n-1]].p,1000)} — `:'';
+  $('#manHint').textContent=lp+(n===0?'차트에서 시작점(0)을 탭하세요.':n<=need?`다음: ${LABS[t][n-1]} 끝을 탭하세요 (${n-1}/${need})`:'완료 — 아래 검사 결과를 보세요.');
   const el=$('#manRep');if(!S.man.pts.length){el.innerHTML='';return}
   const r=manEval(),esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);if(!r){el.innerHTML=`<h2>직접 카운트 검사</h2><p>점을 하나 더 찍으면 검사가 시작됩니다.</p>`;return}
   const bad=r.items.filter(i=>i.ess===1&&i.ok===false).length,done=r.items.filter(i=>i.ok!==undefined).length;
@@ -1133,6 +1144,7 @@ $('#manBtn').onclick=()=>{S.man.on=!S.man.on;manUI();render()};
 $('#manDone').onclick=()=>{S.man.on=false;manUI();render()};
 $('#manType').onchange=e=>{e.stopPropagation();S.man.type=e.target.value;S.man.pts=[];manUI();render()};
 $('#manUndo').onclick=()=>{S.man.pts.pop();manUI();S.x1=Math.max(S.x1,Math.min(S.x1,xEnd()));render()};
+$('#manPrev').onclick=()=>manNudge(-1);$('#manNext').onclick=()=>manNudge(1);
 $('#manClear').onclick=()=>{S.man.pts=[];manUI();render()};
 $('#scen').addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;S.scSel=+b.dataset.i;scenKey='';const R=V();S.x1=Math.max(S.x1,xEnd()-3);render();summary()});
 $('#pickBtn').onclick=()=>{S.picking=true;$('#pickBtn').textContent='차트에서 고점·저점을 탭하세요'};
