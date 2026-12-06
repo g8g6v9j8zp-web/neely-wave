@@ -289,7 +289,14 @@ function monowaves(thrPct){
 
 /* ---------- 규칙 도우미 ---------- */
 const near=(a,b,t=.06)=>Math.abs(a/b-1)<=t, pct=v=>Math.round(v*100)+'%';
-function scost(w,need){if(w.st)return w.st===need?0:Infinity;const a=(1-(need==='5'?w.p5:1-w.p5))*1.2,b=labCost(w,need);return b==null?a:.4*a+.6*b}
+/* 7장 통합(Integration): 굵은 척도로 다시 볼 때, 그 모노웨이브 구간이 촘촘한 분석에서 이미 패턴으로 묶였다면 그 구조(:5/:3)를 그대로 씀 */
+let XS=null;const XC=new Map();
+function fineOf(w){/* 같은 구간(또는 그 75% 이상을 같은 방향으로 덮는) 촘촘한 패턴 */
+  const M=S.fineMap;if(!M)return null;const key=w.s+'-'+w.e;if(XC.has(key))return XC.get(key);let f=M.get(key)||null;
+  if(!f){let bc=0;const D=w.e-w.s,Lw=Math.abs(w.pe-w.ps);for(const n of S.fine.nodes){if(n.s<w.s-.05*D||n.e>w.e+.05*D)continue;const dir=Math.sign(n.pe-n.ps);if(dir!==w.dir)continue;
+    const cv=Math.min((n.e-n.s)/D,Math.abs(n.pe-n.ps)/Lw);if(cv>=.75&&cv>bc){bc=cv;f=n}}}
+  XC.set(key,f);return f}
+function scost(w,need){if(w.st)return w.st===need?0:Infinity;if(XS){const f=fineOf(w);if(f)return f.st===need?0:1.4}const a=(1-(need==='5'?w.p5:1-w.p5))*1.2,b=labCost(w,need);return b==null?a:.4*a+.6*b}
 function simPen(w,skip){let pen=0;for(let i=1;i<w.length;i++){if(skip&&skip.includes(i))continue;const a=w[i-1],b=w[i];if(Math.min(a.len,b.len)/Math.max(a.len,b.len)<1/3&&Math.min(a.dur,b.dur)/Math.max(a.dur,b.dur)<1/3)pen-=SIMP}return pen}
 const SIMP=1.2,DET=1,SZ=.5;
 function lvlPen(w){const l=w.map(x=>x.lvl);const sp=Math.max(...l)-Math.min(...l);return sp>1?-.6*(sp-1):0}
@@ -544,6 +551,27 @@ const SERIESPOS={impulse:[':5',':F3',null,':F3',':L5'],terminal:[':F3',':c3',':c
 function posBonus(w,type){const ps=SERIESPOS[type];if(!ps)return 0;let b=0;w.forEach((x,i)=>{if(!x.lab)return;const want=ps[i];
   if(want){const o=x.lab.find(o=>o.l===want);if(o)b+=.12*o.w}else if(i===w.length-1){if(x.lab.some(o=>/:(L|s)[35]/.test(o.l)))b+=.08}});return b}
 
+/* 임펄스의 1·3·5파는 내부가 :5여야 함(5장: 추세형 5-3-5-3-5, 터미널 3-3-3-3-3).
+   굵은 척도에서 한 줄(모노웨이브)로 보이는 파동 안을 촘촘한 꼭짓점으로 다시 나눠 5파 임펄스가 되는지 직접 찾음 */
+const INN=new Map();let INNER=false;
+function innerFive(s,e){const key=s+'-'+e;if(INN.has(key))return INN.get(key);
+  const d=Math.sign(P[e].p-P[s].p)||1,v=k=>(P[k].p-P[s].p)*d,mono=(S.fine||EMPTY).mono;
+  let A=[],B=[];for(const w of mono){if(w.e<=s||w.e>=e)continue;(w.dir===d?A:B).push(w)}
+  const top=(X,n)=>X.length>n?X.slice().sort((a,b)=>b.len-a.len).slice(0,n).sort((a,b)=>a.e-b.e):X;A=top(A,18).map(w=>w.e);B=top(B,18).map(w=>w.e);
+  let res;if(A.length<2||B.length<2){res={ok:null,why:'세부 꼭짓점 부족'};INN.set(key,res);return res}
+  const ext=(a,b)=>{let hi=-Infinity,lo=Infinity;for(let k=a;k<=b;k++){const x=v(k);if(x>hi)hi=x;if(x<lo)lo=x}return[lo,hi]};
+  let best=null;INNER=true;
+  try{for(const i1 of A)for(const i2 of B){if(i2<=i1||v(i2)<=0||v(i2)>=v(i1))continue;
+    for(const i3 of A){if(i3<=i2||v(i3)<=v(i1))continue;
+      for(const i4 of B){if(i4<=i3||v(i4)>=v(i3)||v(e)<=v(i4))continue;
+        const L3=v(i3)-v(i4);if(v(e)-v(i4)<.382*L3*.96)continue;
+        const seg=[[s,i1],[i1,i2],[i2,i3],[i3,i4],[i4,e]];let okx=true;
+        for(let j=0;j<5&&okx;j++){const[a,b]=seg[j],[lo,hi]=ext(a,b),up=j%2===0;if(up?(hi>v(b)+1e-12||lo<v(a)-1e-12):(lo<v(b)-1e-12||hi>v(a)+1e-12))okx=false}
+        if(!okx)continue;
+        const w=seg.map(([a,b])=>mkW(a,b));for(const term of[false,true]){const r=chkImpulse(w,term);if(r&&(!best||r.score>best.score))best={...r,pts:[s,i1,i2,i3,i4,e]}}}}}}
+  finally{INNER=false}
+  res=best?{ok:true,type:best.type,variant:best.variant,score:best.score,pts:best.pts}:{ok:false,why:'5파로 나뉘지 않음(내부가 :3으로 보임)'};
+  INN.set(key,res);return res}
 function chkImpulse(w,term){
   const L=w.map(x=>x.len),d=w[0].dir;let c=0;
   for(let i=0;i<5;i++)c+=scost(w[i],term?'3':(i%2?'3':'5'));if(!isFinite(c))return null;
@@ -574,6 +602,7 @@ function chkImpulse(w,term){
   const e=w[4].e;
   const conf=term?reach(w[0].ps,e,Math.ceil(.5*(e-w[0].s)),d):lineBreak(w[1].e,w[1].pe,w[3].e,w[3].pe,e,w[4].dur+1,d);
   sc+=confSc(conf)*(term?1.3:1);
+  if(XS&&!INNER&&!term){for(const i of[0,2,4]){const k=w[i];if(k.pat||k.lvl>0)continue;const r=innerFive(k.s,k.e);if(r.ok===true){sc+=.25;notes.push(`${i+1}파 내부 5파 ✓`)}else if(r.ok===false){sc-=1;notes.push(`${i+1}파 내부가 5파로 안 나뉨`)}}}
   return{sim,type:term?'terminal':'impulse',variant:['1파 연장','3파 연장','5파 연장'][ext]+(fail?' · 5파 Failure':''),score:sc,labels:['1','2','3','4','5'],conf,
     confTxt:term?'50% 시간 내 전체 되돌림':'5파 시간 내 2-4선 돌파',
     ratios:`2/1 ${pct(s2)} · 3/1 ${pct(L[2]/L[0])} · 4/3 ${pct(s4)} · 5/3 ${pct(L[4]/L[2])}`,notes};
@@ -764,7 +793,7 @@ function analyze(keep){
     const big=an.filter(n=>Math.abs(n.pe-n.ps)>=.15*(mx-mn)).sort((a,b)=>a.s-b.s)[0]||an.sort((a,b)=>Math.abs(b.pe-b.ps)-Math.abs(a.pe-a.ps))[0];
     S.oImp=null;if(big){S.o=big.s;S.oImp={pts:[[big.s,big.ps],...big.kids.map(k=>[k.e,k.pe])],labels:big.pat.labels,variant:big.pat.variant};S.oWhy=`확정 임펄스(${big.pat.variant.replace(/\s*\(.*\)/,'')}, ${big.dir>0?'상승':'하락'}) 1파 시작`}else{const sv=S.opt.origin;S.opt.origin='auto';const o=findOrigin();S.opt.origin=sv;S.o=o.k;S.oWhy='확정 임펄스가 없어 자동 기점 사용'}
     if(S.autoThr==null&&monowaves(ft).length>3000){ft=Math.max(ft,thrFor(3000));S.autoThr=ft}}
-  S.fine=parse(ft);S.big=bigParse();{const tg=Math.round(Math.sqrt(S.big.mono.length*S.fine.mono.length));S.mid=tg>S.big.mono.length*1.4&&tg<S.fine.mono.length*.75?parse(Math.max(S.thr,thrFor(tg))):S.fine}
+  S.fine=parse(ft);S.fineMap=new Map(S.fine.nodes.map(n=>[n.s+'-'+n.e,n]));XC.clear();INN.clear();XS=S.fineMap;try{S.big=bigParse();{const tg=Math.round(Math.sqrt(S.big.mono.length*S.fine.mono.length));S.mid=tg>S.big.mono.length*1.4&&tg<S.fine.mono.length*.75?parse(Math.max(S.thr,thrFor(tg))):S.fine}}finally{XS=null}
   if(!keep){S.x0=-2;S.x1=xEnd()}summary();render();
 }
 const EMPTY={mono:[],roots:[],nodes:[],thr:0},V=()=>(S.opt.depth==='big'?S.big:S.opt.depth==='mid'?S.mid:S.fine)||EMPTY, DL=()=>S.opt.depth==='big'||S.opt.depth==='mid'?1:S.opt.depth;
@@ -1077,6 +1106,10 @@ function draw(){
   if(S.man.pts.length){const wc=css('--warn'),q=S.man.pts,lb=['0',...LABS[S.man.type]];ctx.save();ctx.strokeStyle=wc;ctx.lineWidth=3;ctx.beginPath();q.forEach((k,i)=>i?ctx.lineTo(X(k),Y(P[k].p)):ctx.moveTo(X(k),Y(P[k].p)));ctx.stroke();
     ctx.font='700 14px "Inter Tight",sans-serif';ctx.textAlign='center';q.forEach((k,i)=>{ctx.fillStyle=wc;ctx.beginPath();ctx.arc(X(k),Y(P[k].p),4.5,0,7);ctx.fill();const up=i?P[k].p>P[q[i-1]].p:q.length>1&&P[k].p>P[q[1]].p;ctx.fillText(lb[i]||'',X(k),Y(P[k].p)+(up?-11:22))});ctx.restore();
     if(S.opt.path&&MR&&MR.pj)drawProj(MR.pj,wc)}
+  if(S.hover&&(S.hover.pat.type==='impulse'||S.hover.pat.type==='terminal')&&S.hover.kids.length===5){const n=S.hover,col=TYPES.impulse[1];ctx.save();ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=1.3;ctx.setLineDash([4,3]);ctx.font='600 11px "Inter Tight",sans-serif';ctx.textAlign='center';
+    for(const i of[0,2,4]){const k=n.kids[i];if(k.pat)continue;const r=innerFive(k.s,k.e);if(r.ok!==true)continue;ctx.beginPath();r.pts.forEach((q,j)=>j?ctx.lineTo(X(q),Y(P[q].p)):ctx.moveTo(X(q),Y(P[q].p)));ctx.stroke();
+      r.pts.slice(1,5).forEach((q,j)=>ctx.fillText(['i','ii','iii','iv'][j],X(q),Y(P[q].p)+((P[q].p>P[r.pts[j]].p)?-6:13)))}
+    ctx.restore()}
   if(S.hover){const n=S.hover;ctx.strokeStyle=TYPES[n.pat.type][1];ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.strokeRect(X(n.s),Y(n.hi),X(n.e)-X(n.s),Y(n.lo)-Y(n.hi));ctx.setLineDash([])}
 }
 let raf=0;const render=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{draw();list()})};
@@ -1121,6 +1154,13 @@ function hoverAt(x,y){
   const [b0,d1,d2,d3]=tip.children;b0.textContent=(best.anchor?'★ 기준 · ':'')+TYPES[p.type][0]+' — '+p.variant;
   d1.textContent=`${d(best.s)} → ${d(best.e)} · 복잡도 ${best.lvl} · ${best.depth===0?'최상위':best.depth+1+'단계'}`;
   d2.textContent=p.ratios+(p.notes.length?' · '+p.notes.join(', '):'');
+  if(V()!==S.fine&&S.fineMap&&best.kids){const idx=p.type==='zigzag'?[0,2]:p.type==='flat'?[2]:[];
+    const need=p.type==='impulse'||p.type==='zigzag'||p.type==='flat'?'5':'3';
+    if(idx.length){const parts=idx.map(i=>{const k=best.kids[i],f=k.pat?k:fineOf(k);return`${p.labels[i]}파 `+(f?(f.st===need?`:${f.st} ✓`:`:${f.st} ✗`):'세부 없음')});
+      d2.textContent+=(d2.textContent?' · ':'')+'내부 구조: '+parts.join(', ')}}
+  if((p.type==='impulse'||p.type==='terminal')&&best.kids&&best.kids.length===5&&S.fine){const parts=[0,2,4].map(i=>{const k=best.kids[i];if(k.pat)return`${i+1}파 ${k.st===(p.type==='terminal'?'3':'5')?'✓':'✗'} ${TYPES[k.pat.type][0]}`;
+      const r=innerFive(k.s,k.e);return`${i+1}파 `+(r.ok===true?`✓ 내부 ${TYPES[r.type][0]}(${r.variant.replace(/\s*\(.*\)/,'').replace(/ · .*/,'')})`:r.ok===false?'✗ 내부 5파 안 됨':'? '+r.why)});
+    d2.textContent+=(d2.textContent?' · ':'')+'1·3·5파 내부: '+parts.join(', ')}
   d3.textContent=`확인(${p.confTxt}): `+(p.tent?'뒤따르는 파동 없음':p.conf===true?'충족':p.conf===false?'미충족':'데이터 부족');
   tip.style.display='block';const tw=tip.offsetWidth,th=tip.offsetHeight;
   tip.style.left=Math.min(Math.max(8,x+14),G.W-tw-8)+'px';tip.style.top=(y+th+20>G.H?y-th-12:y+16)+'px';
