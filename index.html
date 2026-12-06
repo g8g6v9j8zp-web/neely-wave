@@ -268,7 +268,7 @@ function monowaves(thrPct){
 /* ---------- 규칙 도우미 ---------- */
 const near=(a,b,t=.06)=>Math.abs(a/b-1)<=t, pct=v=>Math.round(v*100)+'%';
 function scost(w,need){if(w.st)return w.st===need?0:Infinity;const a=(1-(need==='5'?w.p5:1-w.p5))*1.2,b=labCost(w,need);return b==null?a:.4*a+.6*b}
-function simPen(w){let pen=0;for(let i=1;i<w.length;i++){const a=w[i-1],b=w[i];if(Math.min(a.len,b.len)/Math.max(a.len,b.len)<1/3&&Math.min(a.dur,b.dur)/Math.max(a.dur,b.dur)<1/3)pen-=SIMP}return pen}
+function simPen(w,skip){let pen=0;for(let i=1;i<w.length;i++){if(skip&&skip.includes(i))continue;const a=w[i-1],b=w[i];if(Math.min(a.len,b.len)/Math.max(a.len,b.len)<1/3&&Math.min(a.dur,b.dur)/Math.max(a.dur,b.dur)<1/3)pen-=SIMP}return pen}
 const SIMP=1.2,DET=1,SZ=.5;
 function lvlPen(w){const l=w.map(x=>x.lvl);const sp=Math.max(...l)-Math.min(...l);return sp>1?-.6*(sp-1):0}
 function lineBreak(t1,p1,t2,p2,from,need,d){const sl=(p2-p1)/((t2-t1)||1),end=from+need;for(let k=from+1;k<=Math.min(end,P.length-1);k++){if((P[k].p-(p1+sl*(k-t1)))*d<0)return true}return end<=P.length-1?false:null}
@@ -539,7 +539,9 @@ function chkImpulse(w,term){
   if(Math.min(L[1],L[3])/Math.max(L[1],L[3])<.75)alt++;if(Math.min(w[1].dur,w[3].dur)/Math.max(w[1].dur,w[3].dur)<.75)alt++;
   if(Math.abs(s2-s4)>.15)alt++;if((w[1].pat?.type||'m')!==(w[3].pat?.type||'m')||w[1].lvl!==w[3].lvl)alt++;
   if(!alt)return null;
-  let sc=(term?2.4:3)-c+alt*.25+simPen(w)+lvlPen(w);
+  /* 4장 유사·균형 규칙: 연장파는 그 자체로 한 단계 큰 것처럼 세분되므로, 연장파와 바로 옆 조정(2·4파)의 비교는 면제 */
+  const sim=simPen(w,[2*ext,2*ext+1]);
+  let sc=(term?2.4:3)-c+alt*.25+sim+lvlPen(w);
   const ne=[0,1,2].filter(i=>i!==ext).map(i=>th[i]),eq=Math.min(...ne)/Math.max(...ne);
   if(near(eq,1,.1)||near(eq,.618,.06)){sc+=.4;notes.push('미연장파 동등/61.8%')}
   if(ext===0&&s2>.62)sc-=.6;if(!term&&s2>.9)sc-=.4;
@@ -550,9 +552,23 @@ function chkImpulse(w,term){
   const e=w[4].e;
   const conf=term?reach(w[0].ps,e,Math.ceil(.5*(e-w[0].s)),d):lineBreak(w[1].e,w[1].pe,w[3].e,w[3].pe,e,w[4].dur+1,d);
   sc+=confSc(conf)*(term?1.3:1);
-  return{type:term?'terminal':'impulse',variant:['1파 연장','3파 연장','5파 연장'][ext]+(fail?' · 5파 Failure':''),score:sc,labels:['1','2','3','4','5'],conf,
+  return{sim,type:term?'terminal':'impulse',variant:['1파 연장','3파 연장','5파 연장'][ext]+(fail?' · 5파 Failure':''),score:sc,labels:['1','2','3','4','5'],conf,
     confTxt:term?'50% 시간 내 전체 되돌림':'5파 시간 내 2-4선 돌파',
     ratios:`2/1 ${pct(s2)} · 3/1 ${pct(L[2]/L[0])} · 4/3 ${pct(s4)} · 5/3 ${pct(L[4]/L[2])}`,notes};
+}
+/* 12장 누락파(Missing Waves): 데이터 점이 임펄스 최소치(8)의 절반+1 ~ 두 배-1(5~15개)일 때
+   5파 중 한 모노웨이브(1·2파 또는 4·5파)가 안 보일 수 있음 → 모노웨이브 3개짜리 임펄스. 조정에는 누락파가 없음. */
+function chkImpulseMissing(w){
+  if(w.some(x=>x.st||x.lvl>0))return null;const L=w.map(x=>x.len),d=w[0].dir,np=w[2].e-w[0].s+1;
+  if(np<5||np>15)return null;
+  if(!(L[1]<L[0]&&(w[2].pe-w[0].pe)*d>0))return null;
+  const hi=Math.max(L[0],L[2]),lo=Math.min(L[0],L[2]),r=hi/lo;if(r<1.618*.96)return null;/* 연장 규칙: 누락파가 든 쪽이 연장파 */
+  let c=0;for(let i=0;i<3;i++)c+=scost(w[i],i===1?'3':'5');
+  const ext=L[2]>L[0]?2:0;
+  let sc=2.2-c+simPen(w,[ext===2?2:1])+(np<8?.4:np>11?-.4:0);
+  const conf=reach(w[1].pe,w[2].e,w[2].dur+1,d);sc+=confSc(conf)*.6;
+  return{type:'impulse',variant:'누락파 임펄스 ('+(ext===2?'3·4·5파가 한 줄':'1·2·3파가 한 줄')+')',score:sc,labels:ext===2?['1','2','3-5']:['1-3','4','5'],conf,confTxt:'끝난 파동 시간 안에 중간 조정 끝 도달',
+    ratios:`짧은 쪽/긴 쪽 ${pct(lo/hi)} · 데이터 점 ${np}개`,notes:['12장 누락파: 데이터 점 '+np+'개(임펄스 최소 8개)']};
 }
 function chkZigzag(w){
   const L=w.map(x=>x.len),d=w[0].dir;const c=scost(w[0],'5')+scost(w[1],'3')+scost(w[2],'5');if(!isFinite(c))return null;
@@ -654,18 +670,20 @@ function parse(thr){
   const mono=monowaves(thr);for(let i=0;i<mono.length;i++)mono[i].lab=preRules(mono,i);
   let waves=mono.slice();const cache=new Map(),TH=[1,0,-.6];let phase=0;
   for(let iter=0;iter<4000;iter++){
-    const cands=[],N=waves.length;
+    const cands=[],wide=[],N=waves.length;
     for(let i=0;i<N;i++)for(const n of[3,5]){if(i+n>N)continue;
       const w=waves.slice(i,i+n),tent=i+n===N,key=w.map(x=>x.id).join(',')+(tent?'T':'');
       let rs=cache.get(key);
-      if(!rs){rs=[];const fs=n===3?[chkZigzag,chkFlat,chkComplex]:[x=>chkImpulse(x,false),x=>chkImpulse(x,true),chkTriangle,chkComplex];
-        for(const f of fs){const r=f(w);if(r)r.score+=posBonus(w,r.type);if(r&&r.score>=-1){r.simFail=simPen(w)<0;if(tent){r.score-=.6;r.tent=true}rs.push(r)}}cache.set(key,rs)}
-      const ml=Math.max(...w.map(x=>x.lvl));for(const r of rs)if(r.score>=TH[phase]&&(phase||!r.simFail))cands.push({i,n,r,ml,dur:w[n-1].e-w[0].s})}
+      if(!rs){rs=[];const fs=n===3?[chkZigzag,chkFlat,chkComplex,chkImpulseMissing]:[x=>chkImpulse(x,false),x=>chkImpulse(x,true),chkTriangle,chkComplex];
+        for(const f of fs){const r=f(w);if(r)r.score+=posBonus(w,r.type);if(r&&r.score>=-1){r.simFail=(r.sim!=null?r.sim:simPen(w))<0;if(tent){r.score-=.6;r.tent=true}rs.push(r)}}cache.set(key,rs)}
+      const ml=Math.max(...w.map(x=>x.lvl));for(const r of rs){const c={i,n,r,ml,dur:w[n-1].e-w[0].s};if(r.score>=TH[phase]&&(phase||!r.simFail))cands.push(c);else if(n===5&&(r.type==='impulse'||r.type==='terminal')&&r.score>=0&&!r.simFail)wide.push(c)}}
     if(!cands.length){if(phase<TH.length-1){phase++;continue}if(absorb(waves)){phase=0;continue}break}
     phase=0;
     /* 지그재그 우회 검사(4장) 일반화: 더 큰 5파 후보가 3파 후보를 품으면 큰 쪽을 먼저 시험 */
-    const big=cands.filter(c=>c.n===5&&c.r.type!=='double'&&c.r.type!=='triple');
+    /* 임펄스(5파)는 아직 문턱 아래여도 우회 검사에 참여 — 3파 후보가 5파 후보의 일부라면 5파를 먼저 */
+    const big=cands.filter(c=>c.n===5&&c.r.type!=='double'&&c.r.type!=='triple').concat(wide);
     const ok=cands.filter(c=>c.n===5||!big.some(b=>b.i<=c.i&&b.i+5>=c.i+3&&b.r.score>=c.r.score-DET));
+    for(const b of wide)if(cands.some(c=>c.n===3&&b.i<=c.i&&b.i+5>=c.i+3&&b.r.score>=c.r.score-DET)&&!ok.includes(b))ok.push(b);
     /* 4장의 라운드 방식: 낮은 복잡도 단계의 패턴을 차트 전체에서 먼저 찾은 뒤 다음 단계로 */
     const lv=Math.min(...ok.map(c=>c.ml)),okl=ok.filter(c=>c.ml===lv);
     const md=Math.min(...okl.map(c=>c.dur));
@@ -684,7 +702,9 @@ function bigParse(){
   let best=null;
   for(const tg of[15,25,35,50,70,100]){const th=thrFor(tg);if(best&&Math.abs(th-best.thr)<1e-9)continue;const r=parse(th);
     const plain=r.roots.filter(w=>!w.pat).length,cov=r.roots.filter(w=>w.pat).reduce((a,w)=>a+w.e-w.s,0)/Math.max(1,P.length-1-(S.o||0));
-    r.q=r.roots.length+plain*.5-cov*4;if(!best||r.q<best.q)best=r}
+    /* 추진파(임펄스·터미널)는 추세 방향과 단계를 알려 주는 핵심 정보라, 위쪽 두 단계에서 잡힌 만큼 우대 */
+    const imp=r.nodes.filter(n=>n.depth<=1&&(n.pat.type==='impulse'||n.pat.type==='terminal')).length;
+    r.q=r.roots.length+plain*.5-cov*4-imp*.7;if(!best||r.q<best.q)best=r}
   return best;
 }
 /* ---------- 기점 (3장 '예비 분석': 차트 앞쪽의 가장 이른 '중요한' 고점·저점에서 모노웨이브를 세기 시작) ---------- */
@@ -718,7 +738,8 @@ function implication(n){
   const p=n.pat,v=p.variant,k=n.kids,last=k[k.length-1],up=last.dir>0,rng=Math.abs(n.hi-n.lo);
   let txt='',lv=null,mode='must';
   if(p.type==='impulse'){
-    if(v.includes('Failure')){lv=n.ps;txt='5파가 4파보다 짧은 실패형 — 다음 움직임이 임펄스 전체를 완전히 되돌릴 때까지 새 고점(저점)이 나오지 않습니다.'}
+    if(v.startsWith('누락파')){lv=k[1].pe;txt='누락파가 든 작은 임펄스 — 데이터가 촘촘하지 않아 5파 중 일부가 한 줄로 합쳐져 보입니다. 다음 조정은 가운데 조정파 끝 근처까지 되돌리는 경향이 있습니다.'}
+    else if(v.includes('Failure')){lv=n.ps;txt='5파가 4파보다 짧은 실패형 — 다음 움직임이 임펄스 전체를 완전히 되돌릴 때까지 새 고점(저점)이 나오지 않습니다.'}
     else if(v.startsWith('1파')){lv=k[3].pe;txt='1파 연장형 — 다음 조정은 최소 4파 끝까지 되돌려야 하고, 보통 2파 영역까지 내려옵니다.'}
     else if(v.startsWith('3파')){lv=k[3].pe;txt='3파 연장형 — 다음 조정은 4파 영역까지 되돌려야 합니다. 전체의 61.8%를 넘게 되돌리면 한 단계 큰 패턴도 끝난 것입니다.'}
     else{lv=n.pe-.618*(k[4].pe-k[4].ps);txt='5파 연장형 — 다음 조정은 5파의 61.8% 이상을 되돌려야 하고, 추세가 이어진다면 5파 전체는 되돌리지 않습니다.'}
