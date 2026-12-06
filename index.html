@@ -186,7 +186,7 @@ function parseKlines(txt){
 }
 function bnUrl(mkt,sym,iv,lim,end){const base=mkt==='fut'?'https://fapi.binance.com/fapi/v1/klines':'https://api.binance.com/api/v3/klines';
   return `${base}?symbol=${encodeURIComponent(sym)}&interval=${iv}&limit=${lim}`+(end?`&endTime=${end}`:'')}
-const MAXB=30000;
+const MAXB=100000;
 async function bnFetch(mkt,sym,iv,total,onProg){
   const cap=mkt==='fut'?1500:1000;let out=[],end=null;
   while(out.length<total){const n=Math.min(cap,total-out.length);
@@ -487,7 +487,7 @@ const lbl=p=>(p.type==='double'||p.type==='triple'?'':TYPES[p.type][0]+' · ')+p
 function summary(){
   const B=S.big,el=$('#sum');if(!B||!P.length){el.innerHTML='';return}
   const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-  const d=k=>esc(S.bars[P[k].bar]?.d??k),last=P[P.length-1].p,first=P[0].p,rng=Math.abs(Math.max(...P.map(q=>q.p))-Math.min(...P.map(q=>q.p)));
+  const d=k=>esc(S.bars[P[k].bar]?.d??k),last=P[P.length-1].p,first=P[0].p,rng=(()=>{let a=-Infinity,b=Infinity;for(const q of P){if(q.p>a)a=q.p;if(q.p<b)b=q.p}return a-b})();
   const chips=B.roots.map(w=>{const dir=w.kids?w.kids[w.kids.length-1].dir:w.dir;
     if(!w.pat)return`<li><span class="dot" style="background:var(--mute)"></span>단일 파동 ${dir>0?'상승':'하락'}<small>${d(w.s)} → ${d(w.e)}</small></li>`;
     return`<li><span class="dot" style="background:${TYPES[w.pat.type][1]}"></span><b>${esc(lbl(w.pat))}</b> · ${dir>0?'상승 마감':'하락 마감'}${w.pat.tent?' · 미확정':''}<small>${d(w.s)} → ${d(w.e)}</small></li>`}).join('');
