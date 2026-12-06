@@ -94,6 +94,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   <label class="tg"><input type="checkbox" id="optMono" checked> 모노웨이브</label>
   <label class="tg"><input type="checkbox" id="optStruct"> 구조 라벨(:5/:3)</label>
   <label class="tg"><input type="checkbox" id="optPath" checked> 예상 경로</label>
+  <button class="btn" id="manBtn" type="button">직접 카운트</button>
   <span class="sep"></span>
   <span id="typeBoxes" style="display:contents"></span>
   <span class="sep"></span>
@@ -118,12 +119,33 @@ button,select,input,textarea{font:inherit;color:inherit}
 .stat{padding:8px max(3vw,14px);color:var(--mute);font-size:13px;display:flex;flex-wrap:wrap;gap:4px 18px}
 .stat strong{color:var(--ink)}
 </style>
+<div class="manBar" id="manBar" hidden>
+  <label class="sel">패턴<select id="manType"><option value="impulse">임펄스 (1-5)</option><option value="terminal">터미널 (1-5)</option><option value="zigzag">지그재그 (a-c)</option><option value="flat">플랫 (a-c)</option><option value="triangle">삼각형 (a-e)</option></select></label>
+  <span id="manHint" class="hint"></span>
+  <button class="btn" id="manUndo" type="button">되돌리기</button><button class="btn" id="manClear" type="button">지우기</button><button class="btn pri" id="manDone" type="button">끝내기</button>
+</div>
 <div class="chartWrap" id="wrap">
   <canvas id="cv"></canvas>
   <div class="zoom"><button id="zIn" aria-label="확대">＋</button><button id="zOut" aria-label="축소">－</button><button id="zAll" aria-label="전체 보기">⤢</button></div>
   <div id="tip"></div>
 </div>
 <div class="stat" id="stat"></div>
+<section class="panel" id="manRep" aria-live="polite"></section>
+<section class="panel" id="scen"></section>
+<style>
+.manBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px max(3vw,14px) 0;padding:8px 12px;border:1px solid var(--warn);border-radius:10px;background:var(--panel)}
+.manBar[hidden]{display:none}.manBar .hint{flex:1 1 200px;font-size:14px;color:var(--ink)}
+.panel{padding:2px max(3vw,14px);max-width:900px}.panel:empty{display:none}
+.panel h2{font:600 18px/1.2 "Inter Tight","IBM Plex Sans KR",sans-serif;margin:12px 0 6px}.panel h2 small{font:400 13px "IBM Plex Sans KR",sans-serif;color:var(--mute)}
+.panel h3{font-size:15px;margin:12px 0 4px}
+.rules{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:3px;font-size:14px}.rules small{color:var(--mute)}
+.good{color:#1f9d55;font-weight:700}.bad{color:var(--warn);font-weight:700}.mute{color:var(--mute)}
+@media (prefers-color-scheme:dark){.good{color:#4ade80}}
+.scl{display:flex;flex-direction:column;gap:6px}
+.sc{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;font-size:14px}
+.sc.on{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}.sc small{color:var(--mute);font-size:12.5px}
+.sc .bar{display:block;width:min(240px,100%);height:5px;border-radius:3px;background:var(--line);overflow:hidden}.sc .bar i{display:block;height:100%;background:var(--acc)}
+</style>
 
 <style>
 .list{padding:10px max(3vw,14px) 40px}
@@ -731,7 +753,7 @@ function findOrigin(){
   return{k:pick.k,why:`자동 · 앞쪽 35% 안에서 가장 중요한 ${pick.low?'저점':'고점'}`};
 }
 function analyze(keep){
-  UID=0;S.hover=null;P=S.P=buildPoints(S.bars,S.opt.mode);{const o=findOrigin();S.o=o.k;S.oWhy=o.why}
+  UID=0;S.hover=null;if(!keep)S.scSel=0;scenKey='';P=S.P=buildPoints(S.bars,S.opt.mode);{const o=findOrigin();S.o=o.k;S.oWhy=o.why}
   /* 노이즈 필터 '자동': 봉 하나의 고저 폭(중간값)보다 작은 되돌림은 봉 안의 잡음으로 보고 무시 (3장 중립 규칙의 취지) */
   if(S.opt.thr==='auto'){let mx=-Infinity,mn=Infinity;const r=S.bars.filter(b=>b.h!=null&&b.l!=null).map(b=>{mx=Math.max(mx,b.h);mn=Math.min(mn,b.l);return b.h-b.l}).sort((a,b)=>a-b);
     S.thr=r.length&&mx>mn?r[r.length>>1]/(mx-mn)*100:0}else S.thr=S.opt.thr;
@@ -831,8 +853,140 @@ function makeProj(R){
   for(const b of out.bands)out.span=Math.max(out.span,b.t1-(P.length-1));
   return out;
 }
-const proj=R=>R&&R.roots?(R.proj===undefined?(R.proj=makeProj(R)):R.proj):null;
-const xEnd=()=>P.length+3+(S.opt.path&&proj(V())?Math.ceil(proj(V()).span*1.06)+4:0);
+/* ---------- 직접 카운트(반자동): 사용자가 찍은 꼭짓점을 책의 규칙으로 검사 ---------- */
+const NEED={impulse:5,terminal:5,zigzag:3,flat:3,triangle:5};
+const LABS={impulse:['1','2','3','4','5'],terminal:['1','2','3','4','5'],zigzag:['a','b','c'],flat:['a','b','c'],triangle:['a','b','c','d','e']};
+function timeTriple(w){const T=w.map(x=>x.dur);for(let i=0;i+2<T.length;i++)if(tEq(T[i],T[i+1])&&tEq(T[i+1],T[i+2]))return false;return true}
+function ruleReport(type,w){
+  const L=w.map(x=>x.len),n=w.length,d=n?w[0].dir:1,it=[];
+  const R=(need,ess,txt,f)=>{if(n<need){it.push({ok:undefined,ess,txt});return}let v;try{v=f()}catch(e){v=null}it.push({ok:v,ess,txt})};
+  if(type==='impulse'||type==='terminal'){const term=type==='terminal';
+    R(2,1,'2파가 1파 시작점을 넘지 않음 (100% 미만 되돌림)',()=>L[1]<L[0]);
+    R(3,1,'3파가 2파보다 김',()=>L[2]>L[1]);
+    R(3,1,'3파가 1파 끝을 넘어섬',()=>(w[2].pe-w[0].pe)*d>0);
+    R(4,1,'4파가 3파 시작점을 넘지 않음',()=>L[3]<L[2]);
+    R(4,1,term?'4파가 1파 가격대에 겹침 (터미널 필수)':'4파가 1파 가격대에 들어가지 않음',()=>term?(w[3].pe-w[0].pe)*d<=0:(w[3].pe-w[0].pe)*d>0);
+    R(5,1,'5파가 4파의 38.2% 이상',()=>L[4]>=.382*L[3]*.96);
+    R(5,1,'3파가 1·3·5파 중 가장 짧지 않음',()=>L[2]>=Math.min(L[0],L[4]));
+    R(5,1,'연장 규칙: 1·3·5파 중 하나가 다음으로 큰 파의 161.8% 이상',()=>{const th=[L[0],L[2],L[4]],o=[0,1,2].sort((a,b)=>th[b]-th[a]),r=th[o[0]]/th[o[1]];
+      return r>=1.618*.96||(o[0]===0&&r>=1.4&&(w[2].pe-w[0].pe)*d<=.618*L[0]*1.05)||(term&&o[0]===1&&L[4]<L[2])});
+    R(5,1,'5파 Failure(5파가 4파보다 짧음)는 1·3파 연장일 때만',()=>{if(L[4]>=L[3])return true;const th=[L[0],L[2],L[4]];return th.indexOf(Math.max(...th))!==2});
+    R(4,0,'교대: 2파와 4파가 가격·시간·되돌림 비율 중 하나 이상 다름',()=>Math.min(L[1],L[3])/Math.max(L[1],L[3])<.75||Math.min(w[1].dur,w[3].dur)/Math.max(w[1].dur,w[3].dur)<.75||Math.abs(L[1]/L[0]-L[3]/L[2])>.15);
+    R(5,0,'유사·균형: 이웃한 파동끼리 가격 또는 시간이 1/3 이상 (연장파 옆은 면제)',()=>{const th=[L[0],L[2],L[4]],e=th.indexOf(Math.max(...th));return simPen(w,[2*e,2*e+1])>=0});
+    R(5,0,'시간: 이웃한 세 파동의 시간이 모두 같지는 않음',()=>timeTriple(w));
+    R(5,2,term?'확인: 터미널 시간의 50% 안에 시작점까지 되돌림':'확인: 5파 시간 안에 2-4선 돌파',()=>term?reach(w[0].ps,w[4].e,Math.ceil(.5*(w[4].e-w[0].s)),d):lineBreak(w[1].e,w[1].pe,w[3].e,w[3].pe,w[4].e,w[4].dur+1,d));
+  }else if(type==='zigzag'){
+    R(2,1,'b가 a의 61.8% 이하',()=>L[1]<=.618*L[0]*1.06);
+    R(3,1,'c가 a 끝을 넘어섬',()=>(w[2].pe-w[0].pe)*d>0);
+    R(3,1,'c가 a의 38.2% 이상',()=>L[2]>=.382*L[0]*.96);
+    R(3,0,'c가 a의 61.8~161.8% (보통형)',()=>L[2]>=.618*L[0]*.96&&L[2]<=1.618*L[0]*1.04);
+    R(3,0,'유사·균형: 이웃한 파동끼리 가격 또는 시간이 1/3 이상',()=>simPen(w)>=0);
+    R(3,2,'확인: c 시간 안에 0-B선 돌파',()=>lineBreak(w[0].s,w[0].ps,w[1].e,w[1].pe,w[2].e,w[2].dur+1,d));
+  }else if(type==='flat'){
+    R(2,1,'b가 a의 61.8% 이상',()=>L[1]>=.618*L[0]*.96);
+    R(2,1,'b가 a의 261.8% 이하',()=>L[1]<=2.618*L[0]*1.04);
+    R(3,1,'c가 a의 38.2% 이상',()=>L[2]>=.382*L[0]*.96);
+    R(3,1,'b가 a보다 길고 c가 b보다 길면 b는 a의 138.2% 이하',()=>!(L[1]>L[0]&&L[2]>=L[1]&&L[1]>1.382*L[0]*1.04));
+    R(3,0,'유사·균형: 이웃한 파동끼리 가격 또는 시간이 1/3 이상',()=>simPen(w)>=0);
+    R(3,2,'확인: c 시간 안에 '+(L[1]<L[0]?'0-B선 돌파':'c 완전 되돌림'),()=>L[1]<L[0]?lineBreak(w[0].s,w[0].ps,w[1].e,w[1].pe,w[2].e,w[2].dur+1,d):reach(w[2].ps,w[2].e,w[2].dur+1,d));
+  }else{
+    R(2,1,'b가 a의 38.2~261.8%',()=>L[1]>=.382*L[0]*.96&&L[1]<=2.618*L[0]*1.04);
+    R(5,1,'네 번의 비교 중 세 번 이상 다음 파가 앞 파의 50% 이상',()=>{let h=0;for(let k=1;k<5;k++)if(L[k]>=.5*L[k-1])h++;return h>=3});
+    R(5,1,'수축형(e가 가장 짧음) 또는 확장형(e가 가장 김)',()=>(L[4]<Math.min(L[0],L[1],L[2],L[3])&&L[3]<Math.max(L[0],L[1],L[2]))||L[4]>=Math.max(...L));
+    R(5,1,'5장 삼각형 세부 조건(추세선 안쪽·변형 조건) 전체',()=>!!chkTriangle(w));
+    R(5,0,'유사·균형: 이웃한 파동끼리 가격 또는 시간이 1/3 이상',()=>simPen(w)>=0);
+  }
+  return it;
+}
+const CHK={impulse:w=>chkImpulse(w,false),terminal:w=>chkImpulse(w,true),zigzag:w=>chkZigzag(w),flat:w=>chkFlat(w),triangle:w=>chkTriangle(w)};
+/* 패턴 진행 중일 때 다음 파동의 목표 (5장 피보나치 관계·12장 진행 목표를 단순화) */
+function nextProj(type,w){
+  const n=w.length,z=w[n-1],E=z.pe,tE=z.e,nx=-z.dir,L=w.map(x=>x.len),out={paths:[],bands:[],notes:[],span:0};
+  const leg=(lo,hi,mid,dur,name,note)=>{if(!(hi>0))return;const dt=Math.max(2,Math.round(dur));out.paths.push({pts:[[tE,E],[tE+dt,E+nx*mid]],lab:name,alt:false});
+    out.bands.push({t0:tE,t1:tE+Math.max(4,Math.round(dur*1.25)),p0:Math.min(E+nx*lo,E+nx*hi),p1:Math.max(E+nx*lo,E+nx*hi),lab:note});out.notes.push(note)};
+  if(type==='impulse'||type==='terminal'){
+    if(n===1)leg(L[0]*.382,L[0]*.618,L[0]*.5,w[0].dur*.618,'2파','2파: 1파의 38.2~61.8% 되돌림');
+    else if(n===2)leg(L[0],L[0]*2.618,L[0]*1.618,w[0].dur*1.618,'3파','3파: 1파의 1~2.618배 (보통 1.618배)');
+    else if(n===3){const lim=type==='terminal'?Infinity:Math.abs(w[2].pe-w[0].pe)*.99,lo=Math.min(L[2]*.236,lim),hi=Math.min(L[2]*.382,lim);leg(lo,hi,(lo+hi)/2,w[1].dur*1.618,'4파','4파: 3파의 23.6~38.2% 되돌림'+(type==='terminal'?'':' (1파 끝 아래로는 못 감)'))}
+    else if(n===4){const cap=L[2]<L[0]?L[2]*.99:Infinity;leg(Math.min(L[0]*.618,cap),Math.min(L[0],cap),Math.min(L[0],cap),w[0].dur,'5파','5파: 1파의 0.618~1배'+(cap<Infinity?' (3파가 1파보다 짧아 3파보다 짧아야 함)':''))}
+  }else if(type==='zigzag'){
+    if(n===1)leg(L[0]*.382,L[0]*.618,L[0]*.5,w[0].dur*.618,'b','b: a의 38.2~61.8%');
+    else if(n===2)leg(L[0]*.618,L[0]*1.618,L[0],w[0].dur,'c','c: a의 0.618~1.618배 (보통 a와 같음)');
+  }else if(type==='flat'){
+    if(n===1)leg(L[0]*.81,L[0],L[0]*.9,w[0].dur,'b','b: a의 81~100% (넘으면 불규칙형)');
+    else if(n===2)leg(Math.min(L[0],L[1]),Math.max(L[0],L[1]*1.382),L[0],w[0].dur,'c','c: a와 비슷 ~ b의 138.2%');
+  }else if(n>=1&&n<=4)leg(L[n-1]*.618,L[n-1]*.81,L[n-1]*.7,w[n-1].dur*.8,'abcde'[n],'다음 다리: 앞 다리의 61.8~81% (수축형)');
+  for(const p of out.paths)for(const[t]of p.pts)out.span=Math.max(out.span,t-(P.length-1));for(const b of out.bands)out.span=Math.max(out.span,b.t1-(P.length-1));
+  return out;
+}
+S.man={on:false,type:'impulse',pts:[]};
+function manWaves(){const q=S.man.pts,w=[];for(let i=1;i<q.length;i++)w.push(mkW(q[i-1],q[i]));return w}
+function manEval(){
+  const t=S.man.type,w=manWaves(),need=NEED[t];if(!w.length)return null;
+  const items=ruleReport(t,w),full=w.length>=need;let res=null,pj=null;
+  if(full){res=CHK[t](w);const node=compact(w,res||{type:t==='terminal'?'terminal':t,variant:'',labels:LABS[t],score:0,ratios:'',notes:[],conf:null});pj=makeProj({roots:[node]})}
+  else pj=nextProj(t,w);
+  return{items,res,full,pj,w};
+}
+function manAt(x,y){if(!G.X||!P.length)return;const q=S.man.pts,need=NEED[S.man.type];if(q.length>need){$('#manHint').textContent='다 찍었습니다. 되돌리기나 지우기를 누르세요.';return}
+  const tc=tAt(x),u=(S.x1-S.x0)/(G.W-G.l-G.r)*14,a=Math.max(0,Math.floor(tc-u)),b=Math.min(P.length-1,Math.ceil(tc+u));if(b<a)return;
+  let lo=a,hi=a;for(let k=a;k<=b;k++){if(P[k].p<P[lo].p)lo=k;if(P[k].p>P[hi].p)hi=k}
+  let k=Math.abs(G.Y(P[lo].p)-y)<Math.abs(G.Y(P[hi].p)-y)?lo:hi;
+  if(q.length){const last=q[q.length-1];if(k<=last){$('#manHint').textContent='앞 점보다 오른쪽(나중)을 탭하세요.';return}
+    /* 방향이 번갈아야 함: 직전 파동과 같은 방향이면 반대쪽 극점으로 */
+    if(q.length>=2){const pd=Math.sign(P[last].p-P[q[q.length-2]].p);if(Math.sign(P[k].p-P[last].p)===pd)k=pd>0?lo:hi;if(k<=last)return}}
+  q.push(k);if(S.opt.path)S.x1=Math.max(S.x1,xEnd()-3);manUI();render()}
+function manUI(){const t=S.man.type,need=NEED[t],n=S.man.pts.length;
+  $('#manBar').hidden=!S.man.on;$('#manBtn').classList.toggle('pri',S.man.on);$('#manType').value=t;
+  $('#manHint').textContent=n===0?'차트에서 시작점(0)을 탭하세요.':n<=need?`다음: ${LABS[t][n-1]} 끝을 탭하세요 (${n-1}/${need})`:'완료 — 아래 검사 결과를 보세요.';
+  const el=$('#manRep');if(!S.man.pts.length){el.innerHTML='';return}
+  const r=manEval(),esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);if(!r){el.innerHTML=`<h2>직접 카운트 검사</h2><p>점을 하나 더 찍으면 검사가 시작됩니다.</p>`;return}
+  const bad=r.items.filter(i=>i.ess===1&&i.ok===false).length,done=r.items.filter(i=>i.ok!==undefined).length;
+  const verdict=!r.full?`진행 중 (${r.w.length}/${need}파) — 지금까지 필수 규칙 ${bad?`<b class="bad">${bad}개 위반</b>`:'<b class="good">모두 통과</b>'}`
+    :r.res?`<b class="good">책의 필수 규칙 통과</b> · ${esc(TYPES[r.res.type][0])} ${esc(r.res.variant)} · 점수 ${r.res.score.toFixed(1)}`:`<b class="bad">${TYPES[t==='terminal'?'terminal':t][0]}로 볼 수 없음</b> — 필수 규칙 ${bad}개 위반${bad?'':' (세부 조건 불충족)'}`;
+  const ic=o=>o===true?'<span class="good">✓</span>':o===false?'<span class="bad">✗</span>':o===null?'<span class="mute">…</span>':'<span class="mute">·</span>';
+  el.innerHTML=`<h2>직접 카운트 검사</h2><p>${verdict}</p><ul class="rules">${r.items.map(i=>`<li>${ic(i.ok)} ${esc(i.txt)}${i.ess===1?'':i.ess===2?' <small>(사후 확인)</small>':' <small>(가이드라인)</small>'}${i.ok===null?' <small>(데이터 부족)</small>':''}</li>`).join('')}</ul>
+   ${r.pj&&r.pj.notes.length?`<h3>이 카운트가 맞다면</h3><p>${r.pj.notes.map(esc).join(' ')}</p>`:''}<p class="note">✓ 통과 · ✗ 위반 · … 아직 확인할 데이터 부족 · 점은 탭한 곳 근처의 고점·저점에 자동으로 붙습니다. 확인된 규칙 ${done}개.</p>`;
+}
+
+/* ---------- 여러 해석: 최근 구간을 서로 다른 패턴으로 봤을 때의 후보와 각각의 예상 경로 ---------- */
+function scenarios(R){
+  const rs=R.roots;if(!rs||!rs.length)return[];const out=[];
+  const cost=(w,need)=>w.reduce((a,x,i)=>a+Math.min(2,scost(x,need[i])),0),dirTxt=w=>-w[w.length-1].dir>0?'상승':'하락';
+  const add=(name,score,pj,why)=>{if(pj&&pj.paths.length)out.push({name,score,proj:pj,why})};
+  const base=makeProj(R),z=rs[rs.length-1];
+  if(base)add(z.pat?`${lbl(z.pat)} 완료${z.pat.tent?'(미확정)':''} → 다음 ${base.paths[0]&&base.paths[0].pts.at(-1)[1]>z.pe?'상승':'하락'}`:'구조 시리즈 기준',z.pat?z.pat.score:.8,base,'자동 분석 결과');
+  for(const n of[5,3]){if(rs.length<n||z.pat&&n===1)continue;const w=rs.slice(-n);
+    for(const t of n===5?['impulse','terminal','triangle']:['zigzag','flat']){const r=CHK[t](w);if(!r)continue;const node=compact(w,r);
+      add(`${TYPES[r.type][0]} ${r.variant.replace(/\s*\(.*\)/,'')} 완료 → 다음 ${dirTxt(w)}`,r.score-.3,makeProj({roots:[...rs.slice(0,-n),node]}),`마지막 ${n}개 파동을 ${TYPES[r.type][0]}로 묶음`)}}
+  const part=(t,k,ok,need,b0,name)=>{if(rs.length<k)return;const w=rs.slice(-k),L=w.map(x=>x.len);if(!ok(w,L))return;add(`${name} → ${dirTxt(w)}`,b0-cost(w,need)*.6,nextProj(t,w),`마지막 ${k}개 파동이 진행 중인 ${TYPES[t][0]}의 앞부분`)};
+  const beyond=w=>(w[2].pe-w[0].pe)*w[0].dir>0;
+  part('impulse',4,(w,L)=>L[1]<L[0]&&L[2]>L[1]&&beyond(w)&&L[3]<L[2]&&(w[3].pe-w[0].pe)*w[0].dir>0,['5','3','5','3'],2.2,'임펄스 4파까지 · 5파 남음');
+  part('impulse',3,(w,L)=>L[1]<L[0]&&L[2]>L[1]&&beyond(w),['5','3','5'],1.7,'임펄스 3파까지 · 4파 조정 차례');
+  part('impulse',2,(w,L)=>L[1]<L[0]&&L[1]>=.236*L[0],['5','3'],1.3,'임펄스 2파까지 · 3파 차례');
+  part('zigzag',2,(w,L)=>L[1]<=.618*L[0]*1.06&&L[1]>=.236*L[0],['5','3'],1.5,'지그재그 b파까지 · c파 차례');
+  part('flat',2,(w,L)=>L[1]>=.618*L[0]*.96&&L[1]<=1.382*L[0],['3','3'],1.4,'플랫 b파까지 · c파 차례');
+  part('triangle',4,(w,L)=>L[2]<L[0]&&L[3]<L[1]&&L[1]>=.382*L[0]&&L[2]>=.382*L[1]&&L[3]>=.382*L[2],['3','3','3','3'],1.6,'수축 삼각형 d파까지 · e파 차례');
+  {/* 마지막 다리가 아직 안 끝났을 가능성(6장: 확인 전까지 패턴은 미완성) */
+    const E=z.pe,tE=z.e,lo=z.len*.382,hi=z.len*.618,dt=Math.max(3,Math.round(z.dur*.5));
+    add(`마지막 ${z.dir>0?'상승':'하락'} 다리가 아직 진행 중 → ${z.dir>0?'상승':'하락'} 연장`,z.pat&&!z.pat.tent?.2:1.1,
+      {paths:[{pts:[[tE,E],[tE+dt,E+z.dir*z.len*.5]],lab:'연장',alt:false}],bands:[{t0:tE,t1:tE+Math.round(dt*1.25),p0:Math.min(E+z.dir*lo,E+z.dir*hi),p1:Math.max(E+z.dir*lo,E+z.dir*hi),lab:'38.2~61.8% 추가'}],notes:['마지막 다리가 끝나지 않았다면 그 길이의 38.2~61.8% 정도 더 갈 수 있습니다.'],span:tE+Math.round(dt*1.25)-(P.length-1)},'확인 전이라 마지막 파동이 안 끝났을 수 있음')}
+  const sd=s0=>Math.sign(s0.proj.paths[0].pts.at(-1)[1]-s0.proj.paths[0].pts[0][1]);
+  const seen=new Set(),res=[];for(const s of out.sort((a,b)=>b.score-a.score)){if(seen.has(s.name))continue;seen.add(s.name);res.push(s)}
+  /* 세 후보가 모두 같은 방향이면 반대 방향 중 가장 나은 것을 세 번째로 */
+  if(res.length>3&&res.slice(0,3).every(x=>sd(x)===sd(res[0]))){const o=res.slice(3).find(x=>sd(x)!==sd(res[0]));if(o)res.splice(2,0,o)}
+  const top=res.slice(0,3),m=Math.max(...top.map(s=>s.score));let sum=0;top.forEach(s=>{s.w=Math.exp(1.2*(s.score-m));sum+=s.w});top.forEach(s=>s.pct=Math.round(s.w/sum*100));
+  return top;
+}
+const proj=R=>{if(!R||!R.roots)return null;if(R.scen===undefined)R.scen=scenarios(R);const s=R.scen[Math.min(S.scSel||0,R.scen.length-1)];return s?s.proj:null};
+let scenKey='';
+function scenUI(){const R=V(),el=$('#scen');if(!S.opt.path||!R||!R.roots||!R.roots.length){el.innerHTML='';scenKey='';return}
+  if(R.scen===undefined)R.scen=scenarios(R);const sel=Math.min(S.scSel||0,R.scen.length-1),key=R.scen.map(s=>s.name).join('|')+sel;if(key===scenKey)return;scenKey=key;
+  const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  el.innerHTML=R.scen.length?`<h2>다음 움직임 후보 <small>(지금 표시 범위 기준)</small></h2><div class="scl">${R.scen.map((s,i)=>`<button type="button" class="sc${i===sel?' on':''}" data-i="${i}"><b>${'①②③'[i]} ${esc(s.name)}</b><span class="bar"><i style="width:${s.pct}%"></i></span><small>상대 가능성 ${s.pct}% · ${esc(s.why)}</small><small>${esc(s.proj.notes.join(' '))}</small></button>`).join('')}</div><p class="note">눌러서 차트에 그릴 후보를 고르세요. 고르지 않은 후보는 차트에 흐린 선(②③)으로 보입니다. 상대 가능성은 규칙 점수를 서로 비교한 값이지 실제 확률이 아닙니다.</p>`:'';
+}
+
+const xEnd=()=>{let sp=S.opt.path&&proj(V())?proj(V()).span:0;if(S.man&&S.man.pts.length>1&&S.opt.path){const r=manEval();if(r&&r.pj)sp=Math.max(sp,r.pj.span)}return P.length+3+(sp>0?Math.ceil(sp*1.06)+4:0)};
 const lbl=p=>(p.type==='double'||p.type==='triple'?'':TYPES[p.type][0]+' · ')+p.variant.replace(/\s*\(.*\)/,'');
 function summary(){
   const B=S.big,el=$('#sum');if(!B||!P.length){el.innerHTML='';return}
@@ -867,6 +1021,7 @@ function draw(){
   const l=10,r=66,t=14,b=26,k0=Math.max(0,Math.floor(S.x0)),k1=Math.min(P.length-1,Math.ceil(S.x1));
   let mn=Infinity,mx=-Infinity;for(let k=k0;k<=k1;k++){mn=Math.min(mn,P[k].p);mx=Math.max(mx,P[k].p)}
   const PJ=S.opt.path?proj(V()):null;if(PJ&&S.x1>P.length-1){for(const p of PJ.paths)for(const[t,v]of p.pts)if(t>=S.x0&&t<=S.x1+20){mn=Math.min(mn,v);mx=Math.max(mx,v)}for(const b of PJ.bands)if(b.t0<=S.x1){mn=Math.min(mn,b.p0);mx=Math.max(mx,b.p1)}}
+  const MR=S.man.pts.length>1?manEval():null;if(S.opt.path&&MR&&MR.pj&&S.x1>P.length-1){for(const p of MR.pj.paths)for(const[t,v]of p.pts)if(t>=S.x0&&t<=S.x1+20){mn=Math.min(mn,v);mx=Math.max(mx,v)}}
   if(!(mx>mn)){mx=mn+1}
   const pad=(mx-mn)*.08;mn-=pad;mx+=pad;
   const X=v=>l+(v-S.x0)/(S.x1-S.x0)*(W-l-r),Y=p=>t+(mx-p)/(mx-mn)*(H-t-b);G={X,Y,W,H,l,r,t,b,mn,mx};
@@ -897,19 +1052,26 @@ function draw(){
   if(S.opt.struct&&S.opt.mono){const ms=V().mono.filter(m=>m.e>=S.x0&&m.e<=S.x1);if(ms.length<=90){ctx.font='10px ui-monospace,monospace';ctx.fillStyle=mute;ctx.textAlign='center';
     for(const m of ms){if(!m.lab)continue;const top=[...m.lab].sort((a,b)=>b.w-a.w).slice(0,2).map(o=>o.w<.3?`[${o.l}]`:o.w<1?`(${o.l})`:o.l).join(' ');ctx.fillText(top,X(m.e),Y(m.pe)+(m.dir>0?-40:46))}}}
   if(S.opt.struct){ctx.font='12px ui-monospace,monospace';ctx.textAlign='center';V().roots.forEach(w=>{if(w.e<S.x0||w.e>S.x1)return;const s=w.st?':'+w.st:(w.p5>=.5?':5?':':3?');ctx.fillStyle=ink;ctx.fillText(s,X(w.e),Y(w.pe)+(w.dir>0?-22:30))})}
-  if(PJ){const acc=css('--acc');ctx.save();ctx.beginPath();ctx.rect(l,0,W-l-r,H);ctx.clip();
+  const drawProj=(PJ,acc,faint,tag)=>{ctx.save();ctx.beginPath();ctx.rect(l,0,W-l-r,H);ctx.clip();
+    if(faint){for(const p of PJ.paths.slice(0,1)){ctx.globalAlpha=.35;ctx.strokeStyle=acc;ctx.lineWidth=1.5;ctx.setLineDash([3,4]);ctx.beginPath();p.pts.forEach(([t,v],i)=>i?ctx.lineTo(X(t),Y(v)):ctx.moveTo(X(t),Y(v)));ctx.stroke();ctx.setLineDash([]);
+      const[te,ve]=p.pts[p.pts.length-1];ctx.globalAlpha=.6;ctx.fillStyle=acc;ctx.font='600 12px "IBM Plex Sans KR",sans-serif';ctx.textAlign='center';ctx.fillText(tag,X(te),Y(ve)+(ve>p.pts[0][1]?-6:14))}ctx.restore();ctx.globalAlpha=1;return}
     for(const b of PJ.bands){const x0=X(b.t0),x1=X(b.t1),y0=Y(b.p1),y1=Y(b.p0);ctx.fillStyle=acc;ctx.globalAlpha=.1;ctx.fillRect(x0,y0,x1-x0,y1-y0);ctx.globalAlpha=.5;ctx.strokeStyle=acc;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.strokeRect(x0,y0,x1-x0,y1-y0);ctx.setLineDash([]);
       ctx.globalAlpha=.85;ctx.fillStyle=acc;ctx.font='11px "IBM Plex Sans KR",sans-serif';ctx.textAlign='left';ctx.fillText(b.lab,x0+5,y0+13)}
     for(const p of PJ.paths){ctx.globalAlpha=p.alt?.45:.95;ctx.strokeStyle=acc;ctx.lineWidth=p.alt?1.5:2.4;ctx.setLineDash(p.alt?[3,4]:[8,5]);ctx.beginPath();p.pts.forEach(([t,v],i)=>i?ctx.lineTo(X(t),Y(v)):ctx.moveTo(X(t),Y(v)));ctx.stroke();ctx.setLineDash([]);
       const[te,ve]=p.pts[p.pts.length-1];ctx.fillStyle=acc;ctx.beginPath();ctx.arc(X(te),Y(ve),3.5,0,7);ctx.fill();
       ctx.font=(p.alt?'11px':'600 12px')+' "IBM Plex Sans KR",sans-serif';ctx.textAlign='left';const tx=`${p.lab} ${fmtP(ve,mx-mn)}`,tw=ctx.measureText(tx).width;ctx.fillText(tx,X(te)+6+tw>W-r?X(te)-tw-6:X(te)+6,Y(ve)<t+48?Y(ve)+16:Y(ve)+(p.pts.length>1&&ve<p.pts[p.pts.length-2][1]?16:-6))}
-    ctx.restore();ctx.globalAlpha=1;const xn=X(P.length-1);if(xn>l&&xn<W-r){ctx.strokeStyle=line;ctx.setLineDash([2,4]);ctx.beginPath();ctx.moveTo(xn,t);ctx.lineTo(xn,H-b);ctx.stroke();ctx.setLineDash([])}}
+    ctx.restore();ctx.globalAlpha=1};
+  if(PJ){const R=V();(R.scen||[]).forEach((s,i)=>{if(s.proj!==PJ)drawProj(s.proj,css('--acc'),true,'①②③'[i])});drawProj(PJ,css('--acc'));
+    const xn=X(P.length-1);if(xn>l&&xn<W-r){ctx.strokeStyle=line;ctx.setLineDash([2,4]);ctx.beginPath();ctx.moveTo(xn,t);ctx.lineTo(xn,H-b);ctx.stroke();ctx.setLineDash([])}}
+  if(S.man.pts.length){const wc=css('--warn'),q=S.man.pts,lb=['0',...LABS[S.man.type]];ctx.save();ctx.strokeStyle=wc;ctx.lineWidth=3;ctx.beginPath();q.forEach((k,i)=>i?ctx.lineTo(X(k),Y(P[k].p)):ctx.moveTo(X(k),Y(P[k].p)));ctx.stroke();
+    ctx.font='700 14px "Inter Tight",sans-serif';ctx.textAlign='center';q.forEach((k,i)=>{ctx.fillStyle=wc;ctx.beginPath();ctx.arc(X(k),Y(P[k].p),4.5,0,7);ctx.fill();const up=i?P[k].p>P[q[i-1]].p:q.length>1&&P[k].p>P[q[1]].p;ctx.fillText(lb[i]||'',X(k),Y(P[k].p)+(up?-11:22))});ctx.restore();
+    if(S.opt.path&&MR&&MR.pj)drawProj(MR.pj,wc)}
   if(S.hover){const n=S.hover;ctx.strokeStyle=TYPES[n.pat.type][1];ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.strokeRect(X(n.s),Y(n.hi),X(n.e)-X(n.s),Y(n.lo)-Y(n.hi));ctx.setLineDash([])}
 }
 let raf=0;const render=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{draw();list()})};
 const ro=new ResizeObserver(render);ro.observe(wrap);
 
-function list(){
+function list(){scenUI();
   const vis=V().nodes.filter(n=>S.opt.types[n.pat.type]&&n.depth<=DL()).sort((a,b)=>a.s-b.s);
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const d=k=>esc(S.bars[P[k].bar]?.d??k);
@@ -930,7 +1092,7 @@ cv.addEventListener('pointermove',e=>{const rc=cv.getBoundingClientRect();
   if(pinch&&ptrs.size===2){const v=[...ptrs.values()],d=Math.abs(v[0]-v[1])||1,f=pinch.d/d,c=(pinch.x0+pinch.x1)/2,h=(pinch.x1-pinch.x0)/2*f;S.x0=c-h;S.x1=c+h;render();return}
   if(drag){const dx=e.clientX-drag.x;if(Math.abs(dx)>3)drag.moved=true;const u=(drag.x1-drag.x0)/(G.W-G.l-G.r);S.x0=drag.x0-dx*u;S.x1=drag.x1-dx*u;render();return}
   hoverAt(e.clientX-rc.left,e.clientY-rc.top)});
-const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&!drag.moved){const rc=cv.getBoundingClientRect();if(S.opt.origin==='pick'&&S.picking)pickAt(e.clientX-rc.left,e.clientY-rc.top);else hoverAt(e.clientX-rc.left,e.clientY-rc.top)}drag=null};
+const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&!drag.moved){const rc=cv.getBoundingClientRect();if(S.man.on)manAt(e.clientX-rc.left,e.clientY-rc.top);else if(S.opt.origin==='pick'&&S.picking)pickAt(e.clientX-rc.left,e.clientY-rc.top);else hoverAt(e.clientX-rc.left,e.clientY-rc.top)}drag=null};
 function pickAt(x,y){if(!G.X||!P.length)return;const tc=tAt(x),u=(S.x1-S.x0)/(G.W-G.l-G.r)*14,a=Math.max(0,Math.floor(tc-u)),b=Math.min(P.length-11,Math.ceil(tc+u));if(b<a)return;
   let lo=a,hi=a;for(let k=a;k<=b;k++){if(P[k].p<P[lo].p)lo=k;if(P[k].p>P[hi].p)hi=k}
   const k=Math.abs(G.Y(P[lo].p)-y)<Math.abs(G.Y(P[hi].p)-y)?lo:hi;S.pick={bar:P[k].bar,hi:k===hi};S.picking=false;$('#pickBtn').textContent='기점 다시 고르기';
@@ -967,8 +1129,14 @@ $('#tools').addEventListener('change',e=>{const el=e.target;
   else if(el.id==='optMode'){S.opt.mode=el.value;load(S.bars)}
   else if(el.id==='optThr'){const v=el.value.trim();S.opt.thr=v===''||isNaN(+v)?'auto':Math.max(0,+v);load(S.bars)}
   save()});
+$('#manBtn').onclick=()=>{S.man.on=!S.man.on;manUI();render()};
+$('#manDone').onclick=()=>{S.man.on=false;manUI();render()};
+$('#manType').onchange=e=>{e.stopPropagation();S.man.type=e.target.value;S.man.pts=[];manUI();render()};
+$('#manUndo').onclick=()=>{S.man.pts.pop();manUI();S.x1=Math.max(S.x1,Math.min(S.x1,xEnd()));render()};
+$('#manClear').onclick=()=>{S.man.pts=[];manUI();render()};
+$('#scen').addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;S.scSel=+b.dataset.i;scenKey='';const R=V();S.x1=Math.max(S.x1,xEnd()-3);render();summary()});
 $('#pickBtn').onclick=()=>{S.picking=true;$('#pickBtn').textContent='차트에서 고점·저점을 탭하세요'};
-function load(bars){S.pick=null;S.picking=S.opt.origin==='pick';$('#pickBtn').textContent=S.picking?'차트에서 고점·저점을 탭하세요':'차트에서 기점 탭하기';if(bars.length<5){$('#stat').textContent='데이터를 읽지 못했습니다. 날짜,시가,고가,저가,종가 형식인지 확인해 주세요.';return}S.bars=bars;S.hover=null;$('#stat').textContent='분석 중…';setTimeout(analyze,30)}
+function load(bars){S.pick=null;S.man.pts=[];$('#manRep').innerHTML='';S.picking=S.opt.origin==='pick';$('#pickBtn').textContent=S.picking?'차트에서 고점·저점을 탭하세요':'차트에서 기점 탭하기';if(bars.length<5){$('#stat').textContent='데이터를 읽지 못했습니다. 날짜,시가,고가,저가,종가 형식인지 확인해 주세요.';return}S.bars=bars;S.hover=null;$('#stat').textContent='분석 중…';setTimeout(analyze,30)}
 $('#file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;S.title=f.name;f.text().then(t=>load(parseCSV(t)));e.target.value=''});
 const bnMsg=$('#bnMsg');
 try{const b=JSON.parse(localStorage.getItem('neelyBn')||'null');if(b){$('#bnSym').value=b.sym;$('#bnMkt').value=b.mkt;$('#bnInt').value=b.iv;$('#bnLim').value=b.lim;$('#bnAll').checked=!!b.all}}catch(e){}
