@@ -101,7 +101,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   <label class="sel">데이터
     <select id="optMode"><option value="hl">고·저 발생순</option><option value="mid">(고+저)/2</option></select></label>
   <label class="sel">노이즈 필터 %
-    <input id="optThr" type="number" min="0" max="20" step="0.1" value="0" style="width:72px"></label>
+    <input id="optThr" type="text" inputmode="decimal" placeholder="자동" value="" style="width:72px"></label>
 </div>
 
 <style>
@@ -151,9 +151,9 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
 {
 const $=s=>document.querySelector(s);
 const TYPES={impulse:['임펄스','#3fb6ff'],terminal:['터미널','#a78bfa'],zigzag:['지그재그','#ffb547'],flat:['플랫','#4ade80'],triangle:['삼각형','#f472b6'],double:['이중 조합','#ff6f59'],triple:['삼중 조합','#2dd4bf']};
-const S={bars:[],P:[],mono:[],roots:[],nodes:[],x0:0,x1:100,hover:null,opt:{mono:true,struct:false,depth:'big',mode:'hl',thr:0,types:Object.fromEntries(Object.keys(TYPES).map(k=>[k,true]))}};
-try{const o=JSON.parse(localStorage.getItem('neelyOpt')||'null');if(o&&o.v!==2)delete o.depth;if(o)Object.assign(S.opt,o,{types:{...S.opt.types,...o.types}})}catch(e){}
-const save=()=>{try{localStorage.setItem('neelyOpt',JSON.stringify({...S.opt,v:2}))}catch(e){}};
+const S={bars:[],P:[],mono:[],roots:[],nodes:[],x0:0,x1:100,hover:null,opt:{mono:true,struct:false,depth:'big',mode:'hl',thr:'auto',types:Object.fromEntries(Object.keys(TYPES).map(k=>[k,true]))}};
+try{const o=JSON.parse(localStorage.getItem('neelyOpt')||'null');if(o&&o.v!==3){delete o.depth;delete o.thr}if(o)Object.assign(S.opt,o,{types:{...S.opt.types,...o.types}})}catch(e){}
+const save=()=>{try{localStorage.setItem('neelyOpt',JSON.stringify({...S.opt,v:3}))}catch(e){}};
 $('#typeBoxes').innerHTML=Object.entries(TYPES).map(([k,[n,c]])=>`<label class="tg"><input type="checkbox" data-t="${k}"><span class="sw" style="background:${c}"></span>${n}</label>`).join('');
 
 /* ---------- 데이터 ---------- */
@@ -423,7 +423,7 @@ function parse(thr){
   return{mono,roots:waves,nodes,thr};
 }
 /* 큰 그림: 7장의 '통합(Integration)'처럼 더 긴 시간 척도로 다시 분석 — 노이즈 필터를 여러 단계로 올려 보고, 가장 적은 덩어리로 묶이는 척도를 고름 */
-function thrFor(target){let lo=S.opt.thr,hi=60;if(monowaves(lo).length<=target)return lo;
+function thrFor(target){let lo=S.thr,hi=60;if(monowaves(lo).length<=target)return lo;
   for(let i=0;i<20;i++){const m=(lo+hi)/2,n=monowaves(m).length;if(n>target*1.15)lo=m;else if(n<target*.85)hi=m;else return m}return hi}
 function bigParse(){
   let best=null;
@@ -434,7 +434,10 @@ function bigParse(){
 }
 function analyze(){
   UID=0;P=S.P=buildPoints(S.bars,S.opt.mode);
-  let ft=S.opt.thr;if(monowaves(ft).length>3000)ft=Math.max(ft,thrFor(3000));S.autoThr=ft>S.opt.thr?ft:null;
+  /* 노이즈 필터 '자동': 봉 하나의 고저 폭(중간값)보다 작은 되돌림은 봉 안의 잡음으로 보고 무시 (3장 중립 규칙의 취지) */
+  if(S.opt.thr==='auto'){let mx=-Infinity,mn=Infinity;const r=S.bars.filter(b=>b.h!=null&&b.l!=null).map(b=>{mx=Math.max(mx,b.h);mn=Math.min(mn,b.l);return b.h-b.l}).sort((a,b)=>a-b);
+    S.thr=r.length&&mx>mn?r[r.length>>1]/(mx-mn)*100:0}else S.thr=S.opt.thr;
+  let ft=S.thr;if(monowaves(ft).length>3000)ft=Math.max(ft,thrFor(3000));S.autoThr=ft>S.thr?ft:null;
   S.fine=parse(ft);S.big=bigParse();
   S.x0=-2;S.x1=P.length+3;summary();render();
 }
@@ -544,7 +547,7 @@ function list(){
   const d=k=>esc(S.bars[P[k].bar]?.d??k);
   $('#rows').innerHTML=vis.map(n=>`<tr data-id="${n.id}"><td><span class="sw" style="background:${TYPES[n.pat.type][1]}"></span> ${TYPES[n.pat.type][0]}</td><td>${esc(n.pat.variant)}</td><td>${n.depth===0?'최상위':n.depth+1+'단계'}</td><td>${d(n.s)}</td><td>${d(n.e)}</td><td>${n.pat.tent?'미확정':n.pat.conf===true?'확인':n.pat.conf===false?'미충족':'대기'}</td><td>${esc(n.pat.ratios)}</td></tr>`).join('')||'<tr><td colspan="7">표시할 패턴이 없습니다. 필터나 표시 범위를 넓혀 보세요.</td></tr>';
   const tops=V().roots.map(w=>w.st?':'+w.st:'·').join(' ');
-  $('#stat').innerHTML=`${S.title?`<span><strong>${esc(S.title)}</strong></span>`:''}<span>봉 <strong>${S.bars.length}</strong></span><span>모노웨이브 <strong>${(S.fine||EMPTY).mono.length}</strong>${S.autoThr?` (봉이 많아 노이즈 필터 ${S.autoThr.toFixed(1)}% 자동 적용)`:''}</span><span>찾은 패턴 <strong>${V().nodes.length}</strong></span><span>최상위 구조 <strong>${esc(tops.length>80?tops.slice(0,80)+'…':tops)}</strong></span>`;
+  $('#stat').innerHTML=`${S.title?`<span><strong>${esc(S.title)}</strong></span>`:''}<span>봉 <strong>${S.bars.length}</strong></span><span>모노웨이브 <strong>${(S.fine||EMPTY).mono.length}</strong>${S.autoThr?` (봉이 많아 노이즈 필터 ${S.autoThr.toFixed(1)}% 자동 적용)`:S.opt.thr==='auto'?` (노이즈 필터 자동 ${(S.thr||0).toFixed(2)}%)`:''}</span><span>찾은 패턴 <strong>${V().nodes.length}</strong></span><span>최상위 구조 <strong>${esc(tops.length>80?tops.slice(0,80)+'…':tops)}</strong></span>`;
 }
 $('#rows').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]');if(!tr)return;const n=V().nodes.find(x=>x.id==tr.dataset.id);if(!n)return;const m=(n.e-n.s)*.15+3;S.x0=n.s-m;S.x1=n.e+m;S.hover=n;render();wrap.scrollIntoView({behavior:'smooth',block:'center'})});
 
@@ -580,7 +583,7 @@ function hoverAt(x,y){
 $('#zIn').onclick=()=>zoomAt((S.x0+S.x1)/2,1/1.3);$('#zOut').onclick=()=>zoomAt((S.x0+S.x1)/2,1.3);$('#zAll').onclick=()=>{S.x0=-2;S.x1=P.length+3;render()};
 
 /* ---------- 컨트롤 ---------- */
-function syncUI(){$('#optMono').checked=S.opt.mono;$('#optStruct').checked=S.opt.struct;$('#optDepth').value=S.opt.depth;$('#optMode').value=S.opt.mode;$('#optThr').value=S.opt.thr;
+function syncUI(){$('#optMono').checked=S.opt.mono;$('#optStruct').checked=S.opt.struct;$('#optDepth').value=S.opt.depth;$('#optMode').value=S.opt.mode;$('#optThr').value=S.opt.thr==='auto'?'':S.opt.thr;
   document.querySelectorAll('[data-t]').forEach(c=>c.checked=S.opt.types[c.dataset.t])}
 $('#tools').addEventListener('change',e=>{const el=e.target;
   if(el.dataset.t){S.opt.types[el.dataset.t]=el.checked;S.hover=null;render()}
@@ -588,7 +591,7 @@ $('#tools').addEventListener('change',e=>{const el=e.target;
   else if(el.id==='optStruct'){S.opt.struct=el.checked;render()}
   else if(el.id==='optDepth'){S.opt.depth=el.value==='big'?'big':+el.value;S.hover=null;render()}
   else if(el.id==='optMode'){S.opt.mode=el.value;load(S.bars)}
-  else if(el.id==='optThr'){S.opt.thr=Math.max(0,+el.value||0);load(S.bars)}
+  else if(el.id==='optThr'){const v=el.value.trim();S.opt.thr=v===''||isNaN(+v)?'auto':Math.max(0,+v);load(S.bars)}
   save()});
 function load(bars){if(bars.length<5){$('#stat').textContent='데이터를 읽지 못했습니다. 날짜,시가,고가,저가,종가 형식인지 확인해 주세요.';return}S.bars=bars;S.hover=null;$('#stat').textContent='분석 중…';setTimeout(analyze,30)}
 $('#file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;S.title=f.name;f.text().then(t=>load(parseCSV(t)));e.target.value=''});
