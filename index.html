@@ -184,15 +184,38 @@ function parseKlines(txt){
   const step=a.length>1?a[1][0]-a[0][0]:864e5;
   return a.map(k=>({d:fmtTs(+k[0],step),o:+k[1],h:+k[2],l:+k[3],c:+k[4]})).filter(b=>isFinite(b.h)&&isFinite(b.l));
 }
-function bnUrl(mkt,sym,iv,lim,end){const base=mkt==='fut'?'https://fapi.binance.com/fapi/v1/klines':'https://api.binance.com/api/v3/klines';
-  return `${base}?symbol=${encodeURIComponent(sym)}&interval=${iv}&limit=${lim}`+(end?`&endTime=${end}`:'')}
-const MAXB=100000;
-async function bnFetch(mkt,sym,iv,total,onProg){
-  const cap=mkt==='fut'?1500:1000;let out=[],end=null;
-  while(out.length<total){const n=Math.min(cap,total-out.length);
-    const r=await fetch(bnUrl(mkt,sym,iv,n,end));if(!r.ok){const j=await r.json().catch(()=>({}));const e=new Error(j.msg||('HTTP '+r.status));e.api=true;throw e}
-    const a=await r.json();if(!a.length)break;out=a.concat(out);end=a[0][0]-1;onProg&&onProg(out.length);if(a.length<n)break}
-  return out;
+function bnUrl(mkt,sym,iv,lim,end,start){const base=mkt==='fut'?'https://fapi.binance.com/fapi/v1/klines':'https://api.binance.com/api/v3/klines';
+  return `${base}?symbol=${encodeURIComponent(sym)}&interval=${iv}&limit=${lim}`+(end?`&endTime=${end}`:'')+(start!=null?`&startTime=${start}`:'')}
+const IVMS={'1m':6e4,'3m':18e4,'5m':3e5,'15m':9e5,'30m':18e5,'1h':36e5,'2h':72e5,'4h':144e5,'6h':216e5,'12h':432e5,'1d':864e5,'3d':2592e5,'1w':6048e5,'1M':2592e6};
+const TARGET=120000;/* 분석·그리기에 쓰는 최대 봉 수. 이보다 많으면 연속된 봉을 합쳐(고저 순서 보존) 줄임 */
+async function bnGet(url,signal){
+  for(let t=0;t<4;t++){const r=await fetch(url,{signal});
+    if(r.status===429||r.status===418){const w=(+r.headers.get('retry-after')||5)*1000;await new Promise(z=>setTimeout(z,w));continue}
+    if(!r.ok){const j=await r.json().catch(()=>({}));const e=new Error(j.msg||('HTTP '+r.status));e.api=true;throw e}
+    return r.json()}
+  const e=new Error('요청이 너무 많아 바이낸스가 잠시 막았습니다. 1분 뒤 다시 시도해 주세요');e.api=true;throw e;
+}
+/* 전체 기간(또는 최근 total개): 시작 시각부터 덩어리로 나눠 여러 개를 동시에 받고(초당 요청 수 제한), 받는 즉시 f개씩 합쳐 메모리를 아낌 */
+async function bnFetchAll(mkt,sym,iv,total,onProg,signal){
+  const ms=IVMS[iv],cap=mkt==='fut'?499:1000,rps=mkt==='fut'?16:40,now=Date.now();
+  let start;
+  if(total===Infinity){const f=await bnGet(bnUrl(mkt,sym,iv,1,null,0),signal);if(!f.length)return{bars:[],f:1};start=f[0][0]}
+  else start=now-total*ms;
+  const est=Math.max(1,Math.ceil((now-start)/ms)),f=Math.max(1,Math.ceil(est/TARGET)),nChunks=Math.ceil(est/cap);
+  const parts=new Array(nChunks);let next=0,done=0,got=0,lastStart=0;
+  async function worker(){
+    while(next<nChunks){const i=next++;
+      const wait=lastStart+1000/rps-performance.now();lastStart=Math.max(performance.now(),lastStart+1000/rps);if(wait>0)await new Promise(z=>setTimeout(z,wait));
+      const cs=start+i*cap*ms,a=await bnGet(bnUrl(mkt,sym,iv,cap,cs+cap*ms-1,cs),signal);
+      const agg=[];for(const k of a){const t=+k[0],o=+k[1],h=+k[2],l=+k[3],c=+k[4],g=f===1?t:Math.floor((t-start)/ms/f),z=agg[agg.length-1];
+        if(z&&z.g===g){if(h>z.h){z.h=h;z.ht=t}if(l<z.l){z.l=l;z.lt=t}z.c=c}else agg.push({g,t,o,h,l,c,ht:t,lt:t})}
+      parts[i]=agg;done++;got+=a.length;onProg&&onProg(got,est,done,nChunks)}
+  }
+  await Promise.all(Array.from({length:Math.min(8,nChunks)},worker));
+  const out=[];for(const p of parts){if(!p)continue;for(const x of p){const z=out[out.length-1];
+    if(z&&z.g===x.g){if(x.h>z.h){z.h=x.h;z.ht=x.ht}if(x.l<z.l){z.l=x.l;z.lt=x.lt}z.c=x.c}else out.push(x)}}
+  const step=ms*f;
+  return{f,bars:out.map(x=>({d:fmtTs(x.t,step),o:x.o,h:x.h,l:x.l,c:x.c,lf:x.lt<=x.ht}))};
 }
 function genSample(noise=0){
   let sd=7;const rnd=()=>(sd=(sd*16807)%2147483647)/2147483647,j=v=>v*(0.9+rnd()*0.2);
@@ -215,7 +238,7 @@ function buildPoints(bars,mode){
   bars.forEach((b,i)=>{
     if(b.h==null||b.l==null){P.push({p:b.c,bar:i});return}
     if(mode==='mid'||b.h===b.l){P.push({p:(b.h+b.l)/2,bar:i});return}
-    let up=b.o!=null&&b.c!=null&&b.o!==b.c?b.c>b.o:(b.c??0)>=(i?bars[i-1].c??0:0);
+    let up=b.lf!=null?b.lf:b.o!=null&&b.c!=null&&b.o!==b.c?b.c>b.o:(b.c??0)>=(i?bars[i-1].c??0:0);
     P.push({p:up?b.l:b.h,bar:i},{p:up?b.h:b.l,bar:i});
   });
   P.forEach((q,k)=>q.t=k);return P;
@@ -599,18 +622,26 @@ const bnMsg=$('#bnMsg');
 try{const b=JSON.parse(localStorage.getItem('neelyBn')||'null');if(b){$('#bnSym').value=b.sym;$('#bnMkt').value=b.mkt;$('#bnInt').value=b.iv;$('#bnLim').value=b.lim;$('#bnAll').checked=!!b.all}}catch(e){}
 $('#bnBtn').onclick=()=>{$('#bnBox').style.display='block';$('#bnSym').focus()};
 $('#bnX').onclick=()=>{$('#bnBox').style.display='none'};
+let bnAbort=null;
 $('#bnGo').onclick=async()=>{
-  const sym=$('#bnSym').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,''),mkt=$('#bnMkt').value,iv=$('#bnInt').value,all=$('#bnAll').checked,lim=all?MAXB:Math.min(5000,Math.max(50,+$('#bnLim').value||1000));
+  if(bnAbort){bnAbort.abort();return}
+  const sym=$('#bnSym').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,''),mkt=$('#bnMkt').value,iv=$('#bnInt').value,all=$('#bnAll').checked,lim=Math.min(5000,Math.max(50,+$('#bnLim').value||1000));
   if(!sym){bnMsg.textContent='심볼을 입력해 주세요 (예: BTCUSDT).';return}
-  try{localStorage.setItem('neelyBn',JSON.stringify({sym,mkt,iv,lim:all?+$('#bnLim').value||1000:lim,all}))}catch(e){}
+  try{localStorage.setItem('neelyBn',JSON.stringify({sym,mkt,iv,lim,all}))}catch(e){}
   bnMsg.textContent=`${sym} ${iv} 불러오는 중…`;$('#bnFb').style.display='none';
-  try{const a=await bnFetch(mkt,sym,iv,lim,n=>{bnMsg.textContent=`${sym} ${iv} 불러오는 중… ${n.toLocaleString()}개`});const bars=parseKlines(JSON.stringify(a));
-    if(bars.length<10)throw new Error('데이터가 너무 적습니다');S.title=`${sym} · ${iv}${all?' · 전체':''}`;bnMsg.textContent=`${sym} ${iv} 봉 ${bars.length}개를 불러왔습니다.`+(all&&bars.length>=MAXB?` (최대 ${MAXB.toLocaleString()}개까지)`:'');load(bars);$('#bnBox').style.display='none'}
+  bnAbort=new AbortController();const btn=$('#bnGo');btn.textContent='취소';const t0=Date.now();
+  try{const r=await bnFetchAll(mkt,sym,iv,all?Infinity:lim,(got,est,d,n)=>{const sec=(Date.now()-t0)/1000,left=d?Math.max(0,sec/d*(n-d)):0;
+        bnMsg.textContent=`${sym} ${iv} 불러오는 중… ${got.toLocaleString()} / 약 ${est.toLocaleString()}개 (${Math.round(d/n*100)}%${d>2&&left>3?`, 약 ${left<90?Math.round(left)+'초':Math.round(left/60)+'분'} 남음`:''})`},bnAbort.signal);
+    const bars=r.bars;if(bars.length<10)throw Object.assign(new Error('데이터가 너무 적습니다'),{api:true});
+    S.title=`${sym} · ${iv}${all?' · 전체':''}${r.f>1?` (${r.f}개씩 합쳐 표시)`:''}`;
+    bnMsg.textContent=`${sym} ${iv} 봉 ${(bars.length*r.f).toLocaleString()}개를 불러왔습니다.`;load(bars);$('#bnBox').style.display='none'}
   catch(err){
-    if(err&&err.api){bnMsg.textContent='바이낸스가 요청을 거절했습니다: '+err.message+' (심볼과 시장을 확인해 주세요)';return}
-    const url=bnUrl(mkt,sym,iv,Math.min(lim,mkt==='fut'?1500:1000));
-    bnMsg.textContent='이 화면에서는 바이낸스에 직접 접속할 수 없습니다. 새 탭에서 주소를 연 뒤 둘 중 하나로 가져오세요 — 방법 1: Ctrl+S(맥은 ⌘+S)로 파일 저장 → 위의 「CSV·JSON 불러오기」로 그 파일 선택(또는 차트에 끌어다 놓기). 방법 2: Ctrl+A(⌘+A)로 전체 선택 → 복사 → 아래 칸에 붙여넣기.';
-    $('#bnUrl').value=url;$('#bnOpen').href=url;$('#bnFb').style.display='block'}
+    if(err&&err.name==='AbortError'){bnMsg.textContent='불러오기를 취소했습니다.'}
+    else if(err&&err.api){bnMsg.textContent='바이낸스: '+err.message+(err.message.startsWith('요청이')?'':' (심볼과 시장을 확인해 주세요)')}
+    else{const url=bnUrl(mkt,sym,iv,Math.min(lim,mkt==='fut'?1500:1000));
+      bnMsg.textContent='이 화면에서는 바이낸스에 직접 접속할 수 없습니다. 새 탭에서 주소를 연 뒤 둘 중 하나로 가져오세요 — 방법 1: Ctrl+S(맥은 ⌘+S)로 파일 저장 → 위의 「CSV·JSON 불러오기」로 그 파일 선택(또는 차트에 끌어다 놓기). 방법 2: Ctrl+A(⌘+A)로 전체 선택 → 복사 → 아래 칸에 붙여넣기.';
+      $('#bnUrl').value=url;$('#bnOpen').href=url;$('#bnFb').style.display='block'}}
+  finally{bnAbort=null;btn.textContent='바이낸스에서 불러오기'}
 };
 $('#bnUrl').addEventListener('focus',e=>e.target.select());
 $('#bnUrl').addEventListener('click',e=>e.target.select());
