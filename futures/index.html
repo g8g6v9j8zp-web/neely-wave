@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="선물진입가">
+<title>코인 선물 진입가 찾기</title>
+<style>
+:root{--bg:#0b0e14;--card:#151a23;--line:#252c39;--txt:#e6e9ef;--sub:#8a93a6;--long:#16c784;--short:#ea3943;--acc:#f0b90b;--blue:#3b82f6}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;font-size:15px;padding:12px 12px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:19px;margin:4px 2px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center}
+input,select,button{font:inherit;color:var(--txt);background:#0f131b;border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+input:focus,select:focus{outline:none;border-color:var(--acc)}
+button{cursor:pointer}
+#go{background:var(--acc);color:#111;font-weight:700;border:none;padding:10px 16px}
+#sym{flex:1;text-transform:uppercase}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.quick button{padding:6px 11px;font-size:13px;border-radius:20px}
+.sub{color:var(--sub);font-size:12px}
+.price{font-size:26px;font-weight:800}
+.badge{display:inline-block;padding:4px 10px;border-radius:20px;font-size:13px;font-weight:700}
+.b-long{background:rgba(22,199,132,.15);color:var(--long)}
+.b-short{background:rgba(234,57,67,.15);color:var(--short)}
+.b-neu{background:rgba(138,147,166,.15);color:var(--sub)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.stat{background:#0f131b;border-radius:10px;padding:8px}
+.stat .v{font-weight:700;margin-top:2px}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs button{flex:1;padding:8px}
+.tabs .on-long{background:var(--long);color:#05160f;border-color:var(--long);font-weight:700}
+.tabs .on-short{background:var(--short);color:#fff;border-color:var(--short);font-weight:700}
+canvas{width:100%;height:300px;display:block;border-radius:10px;background:#0f131b}
+.plans{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:640px){.plans{grid-template-columns:1fr 1fr}body{max-width:900px;margin:auto}}
+.plan h3{margin:0 0 8px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.plan.long h3{color:var(--long)}.plan.short h3{color:var(--short)}
+.kv{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line)}
+.kv:last-of-type{border-bottom:none}
+.kv b{font-variant-numeric:tabular-nums}
+.tp{color:var(--long)}.sl{color:var(--short)}.en{color:var(--acc)}
+.apply{width:100%;margin-top:10px;font-size:14px}
+.note{font-size:12px;color:var(--sub);margin-top:6px;line-height:1.5}
+.calc label{display:block;font-size:12px;color:var(--sub);margin:8px 0 4px}
+.calc .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.calc input,.calc select{width:100%}
+.out{margin-top:12px;background:#0f131b;border-radius:10px;padding:10px}
+.warn{color:var(--short);font-size:13px;margin-top:6px}
+.err{color:var(--short);font-size:13px;margin-top:8px}
+footer{color:var(--sub);font-size:11px;line-height:1.6;text-align:center;margin-top:16px}
+.loading{opacity:.5;pointer-events:none}
+</style>
+</head>
+<body>
+<h1>📈 코인 선물 진입가 찾기</h1>
+
+<section class="card">
+  <div class="row">
+    <input id="sym" value="BTC" autocomplete="off" autocapitalize="characters" placeholder="BTC">
+    <select id="tf">
+      <option value="15m">15분</option>
+      <option value="1h" selected>1시간</option>
+      <option value="4h">4시간</option>
+      <option value="1d">1일</option>
+    </select>
+    <button id="go">분석</button>
+  </div>
+  <div class="quick" id="quick"></div>
+  <div class="row" style="margin-top:8px;justify-content:space-between">
+    <label class="sub"><input type="checkbox" id="auto" style="width:auto;padding:0;margin-right:4px">30초마다 자동 갱신</label>
+    <span class="sub" id="src"></span>
+  </div>
+  <div class="err" id="err"></div>
+</section>
+
+<section class="card" id="sumCard">
+  <div class="row" style="justify-content:space-between">
+    <div><div class="sub" id="symLbl">-</div><div class="price" id="price">-</div></div>
+    <span class="badge b-neu" id="bias">-</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="sub">RSI(14)</div><div class="v" id="rsi">-</div></div>
+    <div class="stat"><div class="sub">ATR(14)</div><div class="v" id="atr">-</div></div>
+    <div class="stat"><div class="sub">추세</div><div class="v" id="trend">-</div></div>
+  </div>
+  <div class="note" id="biasNote"></div>
+</section>
+
+<section class="card">
+  <div class="tabs">
+    <button id="tLong" class="on-long">롱 라인</button>
+    <button id="tShort">숏 라인</button>
+  </div>
+  <canvas id="chart"></canvas>
+  <div class="note">노란선 EMA20 · 파란선 EMA50 · 보라선 EMA200 · 음영 = 진입 구간</div>
+</section>
+
+<div class="plans">
+  <section class="card plan long" id="pLong"></section>
+  <section class="card plan short" id="pShort"></section>
+</div>
+
+<section class="card calc">
+  <h3 style="margin:0 0 4px;font-size:16px">🧮 포지션 계산기</h3>
+  <div class="note" style="margin-top:0">손절에 닿았을 때 시드의 몇 %까지 잃을지 정하면, 그에 맞는 포지션 크기를 계산해요.</div>
+  <div class="g2">
+    <div><label>방향</label><select id="cSide"><option value="long">롱</option><option value="short">숏</option></select></div>
+    <div><label>레버리지 (x)</label><input id="cLev" type="number" inputmode="decimal" value="10"></div>
+    <div><label>진입가</label><input id="cEntry" type="number" inputmode="decimal"></div>
+    <div><label>손절가</label><input id="cSl" type="number" inputmode="decimal"></div>
+    <div><label>목표가</label><input id="cTp" type="number" inputmode="decimal"></div>
+    <div><label>시드 (USDT)</label><input id="cSeed" type="number" inputmode="decimal" value="1000"></div>
+    <div><label>리스크 (시드 대비 %)</label><input id="cRisk" type="number" inputmode="decimal" value="2"></div>
+    <div><label>수수료 (편도 %)</label><input id="cFee" type="number" inputmode="decimal" value="0.05"></div>
+  </div>
+  <div class="out" id="cOut"><span class="sub">진입가·손절가를 입력하거나 위의 "계산기에 적용"을 누르세요.</span></div>
+</section>
+
+<footer>
+  시세: 바이낸스 USDT-M 선물 (연결 안 되면 바이빗) · 지지/저항은 스윙 고점·저점, 손절은 ATR 기준으로 자동 계산합니다.<br>
+  참고용 도구이며 투자 조언이 아닙니다. 레버리지 거래는 원금 전액 손실 위험이 있어요.
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { candles: [], ind: null, plans: null, side: 'long', sym: '', tf: '' };
+
+/* ---------- 유틸 ---------- */
+function dec(p){ p=Math.abs(p); return p>=1000?1:p>=100?2:p>=10?3:p>=1?4:p>=0.01?5:7; }
+function fmt(p){ if(p==null||!isFinite(p)) return '-'; const d=dec(p); return p.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function pct(a,b){ return ((a-b)/b*100); }
+function fpct(v){ return (v>=0?'+':'')+v.toFixed(2)+'%'; }
+function normSym(s){ s=(s||'').toUpperCase().replace(/[^A-Z0-9]/g,''); if(!s) s='BTC'; if(!s.endsWith('USDT')) s+='USDT'; return s; }
+function store(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+function load(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+
+/* ---------- 데이터 ---------- */
+async function fetchBinance(sym, tf){
+  const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=500`);
+  if(!r.ok) throw new Error('Binance '+r.status);
+  const d = await r.json();
+  if(!Array.isArray(d)) throw new Error('Binance 응답 오류');
+  return d.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+}
+const BYBIT_TF = {'15m':'15','1h':'60','4h':'240','1d':'D'};
+async function fetchBybit(sym, tf){
+  const r = await fetch(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${sym}&interval=${BYBIT_TF[tf]}&limit=500`);
+  const j = await r.json();
+  if(j.retCode!==0 || !j.result.list.length) throw new Error('Bybit: '+(j.retMsg||'데이터 없음'));
+  return j.result.list.map(k=>({t:+k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]})).reverse();
+}
+async function getCandles(sym, tf){
+  try { return { c: await fetchBinance(sym, tf), src: 'Binance 선물' }; }
+  catch(e1){
+    try { return { c: await fetchBybit(sym, tf), src: 'Bybit 선물' }; }
+    catch(e2){ throw new Error(`${sym} 시세를 불러오지 못했어요. 심볼을 확인하세요. (${e1.message} / ${e2.message})`); }
+  }
+}
+
+/* ---------- 지표 ---------- */
+function ema(arr, p){
+  const out = new Array(arr.length).fill(null); if(arr.length<p) return out;
+  const k = 2/(p+1); let s=0; for(let i=0;i<p;i++) s+=arr[i];
+  out[p-1]=s/p; for(let i=p;i<arr.length;i++) out[i]=arr[i]*k+out[i-1]*(1-k);
+  return out;
+}
+function rsi(cl, p=14){
+  if(cl.length<=p) return null;
+  let g=0,l=0; for(let i=1;i<=p;i++){ const d=cl[i]-cl[i-1]; d>0?g+=d:l-=d; }
+  g/=p; l/=p;
+  for(let i=p+1;i<cl.length;i++){ const d=cl[i]-cl[i-1]; g=(g*(p-1)+Math.max(d,0))/p; l=(l*(p-1)+Math.max(-d,0))/p; }
+  return l===0?100:100-100/(1+g/l);
+}
+function atr(c, p=14){
+  if(c.length<=p) return null;
+  const tr = c.map((x,i)=> i===0 ? x.h-x.l : Math.max(x.h-x.l, Math.abs(x.h-c[i-1].c), Math.abs(x.l-c[i-1].c)));
+  let a = tr.slice(1,p+1).reduce((s,v)=>s+v,0)/p;
+  for(let i=p+1;i<tr.length;i++) a=(a*(p-1)+tr[i])/p;
+  return a;
+}
+// 스윙 고점/저점 → 비슷한 가격끼리 묶어서 지지/저항 레벨
+function levels(c, A, n=5){
+  const raw=[];
+  for(let i=n;i<c.length-n;i++){
+    let hi=true, lo=true;
+    for(let j=i-n;j<=i+n;j++){ if(j===i) continue;
+      if(c[j].h>c[i].h || (j<i && c[j].h===c[i].h)) hi=false;
+      if(c[j].l<c[i].l || (j<i && c[j].l===c[i].l)) lo=false;
+    }
+    if(hi) raw.push(c[i].h); if(lo) raw.push(c[i].l);
+  }
+  raw.sort((a,b)=>a-b);
+  const out=[]; const tol=A*0.5;
+  for(const p of raw){
+    const last=out[out.length-1];
+    if(last && p-last.max<=tol){ last.sum+=p; last.n++; last.max=p; last.p=last.sum/last.n; }
+    else out.push({p, sum:p, n:1, max:p});
+  }
+  return out.map(x=>({p:x.p, touches:x.n}));
+}
+
+/* ---------- 매매 계획 ---------- */
+function buildPlans(c){
+  const cl=c.map(x=>x.c), price=cl[cl.length-1];
+  const e20=ema(cl,20), e50=ema(cl,50), e200=ema(cl,200);
+  const E20=e20.at(-1), E50=e50.at(-1), E200=e200.at(-1);
+  const A=atr(c), R=rsi(cl);
+  const lv=levels(c, A);
+  const sup=lv.filter(x=>x.p<price-0.1*A).sort((a,b)=>b.p-a.p);
+  const res=lv.filter(x=>x.p>price+0.1*A).sort((a,b)=>a.p-b.p);
+
+  // 추세 점수 (-3 ~ +3)
+  let score=0; const why=[];
+  if(price>E50){score++;why.push('가격 > EMA50');} else {score--;why.push('가격 < EMA50');}
+  if(E200!=null){ if(E50>E200){score++;why.push('EMA50 > EMA200');} else {score--;why.push('EMA50 < EMA200');} }
+  if(E20>E50){score++;} else {score--;}
+  if(R!=null){ if(R>=70) why.push('RSI 과매수 → 롱 추격 주의'); else if(R<=30) why.push('RSI 과매도 → 숏 추격 주의'); }
+
+  // 롱
+  const sL = sup.find(x=>price-x.p<=4*A);
+  const lBase = sL ? sL.p : price-1.5*A;
+  const L = { side:'long', basis: sL?`지지 ${fmt(sL.p)} (터치 ${sL.touches}회)`:'근처 지지 없음 → ATR 기준' };
+  L.zoneLo=lBase; L.zoneHi=lBase+0.4*A; L.entry=lBase+0.2*A; L.sl=lBase-1.0*A;
+  const rL=L.entry-L.sl;
+  const cL=res.map(x=>x.p-0.1*A).filter(p=>p>=L.entry+rL);
+  L.tp1=cL[0] ?? L.entry+1.5*rL;
+  L.tp2=cL.find(p=>p>L.tp1+0.5*A) ?? Math.max(L.tp1+rL, L.entry+2.5*rL);
+  L.tp3=Math.max(L.tp2+rL, L.entry+4*rL);
+  L.risk=rL;
+
+  // 숏
+  const rS0 = res.find(x=>x.p-price<=4*A);
+  const sBase = rS0 ? rS0.p : price+1.5*A;
+  const S = { side:'short', basis: rS0?`저항 ${fmt(rS0.p)} (터치 ${rS0.touches}회)`:'근처 저항 없음 → ATR 기준' };
+  S.zoneHi=sBase; S.zoneLo=sBase-0.4*A; S.entry=sBase-0.2*A; S.sl=sBase+1.0*A;
+  const rS=S.sl-S.entry;
+  const cS=sup.map(x=>x.p+0.1*A).filter(p=>p<=S.entry-rS);
+  S.tp1=cS[0] ?? S.entry-1.5*rS;
+  S.tp2=cS.find(p=>p<S.tp1-0.5*A) ?? Math.min(S.tp1-rS, S.entry-2.5*rS);
+  S.tp3=Math.min(S.tp2-rS, S.entry-4*rS);
+  S.risk=rS;
+
+  return { price, A, R, E20, E50, E200, e20, e50, e200, score, why, L, S };
+}
+
+/* ---------- 화면 ---------- */
+function planHTML(p, price){
+  const isL=p.side==='long';
+  const rr=tp=>Math.abs(tp-p.entry)/p.risk;
+  const dist=pct(p.entry, price);
+  return `
+  <h3>${isL?'🟢 롱 (LONG)':'🔴 숏 (SHORT)'} <span class="sub">현재가 대비 ${fpct(dist)}</span></h3>
+  <div class="kv"><span>진입 구간</span><b class="en">${fmt(p.zoneLo)} ~ ${fmt(p.zoneHi)}</b></div>
+  <div class="kv"><span>추천 진입가</span><b class="en">${fmt(p.entry)}</b></div>
+  <div class="kv"><span>손절가 (SL)</span><b class="sl">${fmt(p.sl)} <span class="sub">${fpct(pct(p.sl,p.entry))}</span></b></div>
+  <div class="kv"><span>목표가 1 (TP1)</span><b class="tp">${fmt(p.tp1)} <span class="sub">1:${rr(p.tp1).toFixed(1)}</span></b></div>
+  <div class="kv"><span>목표가 2 (TP2)</span><b class="tp">${fmt(p.tp2)} <span class="sub">1:${rr(p.tp2).toFixed(1)}</span></b></div>
+  <div class="kv"><span>목표가 3 (TP3)</span><b class="tp">${fmt(p.tp3)} <span class="sub">1:${rr(p.tp3).toFixed(1)}</span></b></div>
+  <div class="note">근거: ${p.basis}</div>
+  <button class="apply" data-side="${p.side}">계산기에 적용 →</button>`;
+}
+
+function render(){
+  const P=state.plans; if(!P) return;
+  const prev=state.candles.at(-2).c;
+  $('symLbl').textContent=`${state.sym} · ${$('tf').selectedOptions[0].text}봉`;
+  $('price').innerHTML=`${fmt(P.price)} <span class="sub" style="color:${P.price>=prev?'var(--long)':'var(--short)'}">${fpct(pct(P.price,prev))}</span>`;
+  $('rsi').textContent=P.R==null?'-':P.R.toFixed(1);
+  $('atr').textContent=fmt(P.A);
+  $('trend').textContent=P.score>=2?'상승':P.score<=-2?'하락':'횡보';
+  const b=$('bias');
+  if(P.score>=2){b.className='badge b-long';b.textContent='롱 우세';}
+  else if(P.score<=-2){b.className='badge b-short';b.textContent='숏 우세';}
+  else {b.className='badge b-neu';b.textContent='중립';}
+  $('biasNote').textContent=P.why.join(' · ');
+  $('pLong').innerHTML=planHTML(P.L,P.price);
+  $('pShort').innerHTML=planHTML(P.S,P.price);
+  document.querySelectorAll('.apply').forEach(btn=>btn.onclick=()=>applyToCalc(btn.dataset.side));
+  drawChart();
+}
+
+function drawChart(){
+  const cv=$('chart'), P=state.plans; if(!P) return;
+  const dpr=window.devicePixelRatio||1, W=cv.clientWidth, H=cv.clientHeight;
+  cv.width=W*dpr; cv.height=H*dpr;
+  const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const N=Math.min(100, state.candles.length), off=state.candles.length-N;
+  const cs=state.candles.slice(off);
+  const plan=state.side==='long'?P.L:P.S;
+  const marks=[plan.sl,plan.tp1,plan.tp2,plan.zoneLo,plan.zoneHi];
+  let lo=Math.min(...cs.map(x=>x.l),...marks), hi=Math.max(...cs.map(x=>x.h),...marks);
+  const pad=(hi-lo)*0.05; lo-=pad; hi+=pad;
+  const right=64, cw=(W-right)/N;
+  const y=v=>H-(v-lo)/(hi-lo)*H;
+
+  // 그리드
+  g.strokeStyle='#1c2230'; g.lineWidth=1; g.fillStyle='#5d6678'; g.font='10px sans-serif';
+  for(let i=0;i<=5;i++){ const v=lo+(hi-lo)*i/5, yy=y(v); g.beginPath(); g.moveTo(0,yy); g.lineTo(W-right,yy); g.stroke(); g.fillText(fmt(v),W-right+4,yy+3); }
+
+  // 진입 구간
+  g.fillStyle=state.side==='long'?'rgba(22,199,132,.12)':'rgba(234,57,67,.12)';
+  g.fillRect(0,y(plan.zoneHi),W-right,y(plan.zoneLo)-y(plan.zoneHi));
+
+  // 캔들
+  cs.forEach((k,i)=>{
+    const x=i*cw+cw/2, up=k.c>=k.o; g.strokeStyle=g.fillStyle=up?'#16c784':'#ea3943';
+    g.beginPath(); g.moveTo(x,y(k.h)); g.lineTo(x,y(k.l)); g.stroke();
+    const bt=y(Math.max(k.o,k.c)), bh=Math.max(1,Math.abs(y(k.o)-y(k.c)));
+    g.fillRect(x-cw*0.35,bt,cw*0.7,bh);
+  });
+
+  // EMA
+  [[P.e20,'#f0b90b'],[P.e50,'#3b82f6'],[P.e200,'#a855f7']].forEach(([arr,col])=>{
+    g.strokeStyle=col; g.lineWidth=1.3; g.beginPath(); let st=false;
+    for(let i=0;i<N;i++){ const v=arr[off+i]; if(v==null) continue; const x=i*cw+cw/2; st?g.lineTo(x,y(v)):(g.moveTo(x,y(v)),st=true); }
+    g.stroke();
+  });
+
+  // 가격 라인
+  const lines=[[plan.entry,'#f0b90b','진입'],[plan.sl,'#ea3943','SL'],[plan.tp1,'#16c784','TP1'],[plan.tp2,'#16c784','TP2'],[P.price,'#e6e9ef','현재']];
+  g.setLineDash([4,4]); g.lineWidth=1;
+  lines.forEach(([v,col,t])=>{
+    if(v<lo||v>hi) return; const yy=y(v);
+    g.strokeStyle=col; g.beginPath(); g.moveTo(0,yy); g.lineTo(W-right,yy); g.stroke();
+    g.fillStyle=col; g.fillRect(W-right,yy-8,right,16);
+    g.fillStyle='#0b0e14'; g.font='bold 10px sans-serif'; g.fillText(t+' '+fmt(v),W-right+2,yy+3);
+  });
+  g.setLineDash([]);
+}
+
+/* ---------- 계산기 ---------- */
+function applyToCalc(side){
+  const p=side==='long'?state.plans.L:state.plans.S;
+  $('cSide').value=side;
+  const d=dec(p.entry);
+  $('cEntry').value=p.entry.toFixed(d); $('cSl').value=p.sl.toFixed(d); $('cTp').value=p.tp1.toFixed(d);
+  calc(); $('cOut').scrollIntoView({behavior:'smooth',block:'center'});
+}
+function calc(){
+  const side=$('cSide').value, E=+$('cEntry').value, SL=+$('cSl').value, TP=+$('cTp').value;
+  const lev=+$('cLev').value, seed=+$('cSeed').value, risk=+$('cRisk').value/100, fee=+$('cFee').value/100;
+  const out=$('cOut');
+  if(!(E>0&&SL>0&&lev>0&&seed>0&&risk>0)){ out.innerHTML='<span class="sub">진입가·손절가·레버리지·시드·리스크를 입력하세요.</span>'; return; }
+  const warns=[];
+  if(side==='long'&&SL>=E) warns.push('롱인데 손절가가 진입가보다 높아요.');
+  if(side==='short'&&SL<=E) warns.push('숏인데 손절가가 진입가보다 낮아요.');
+  const dist=Math.abs(E-SL);
+  const lossTarget=seed*risk;
+  // 손절 시 손실 = 수량×거리 + 왕복 수수료
+  const qty=lossTarget/(dist+E*fee*2);
+  const notional=qty*E, margin=notional/lev;
+  const mmr=0.005;
+  const liq= side==='long' ? E*(1-1/lev+mmr) : E*(1+1/lev-mmr);
+  if(side==='long'&&SL<=liq) warns.push(`손절가보다 청산가(${fmt(liq)})에 먼저 닿아요. 레버리지를 낮추세요.`);
+  if(side==='short'&&SL>=liq) warns.push(`손절가보다 청산가(${fmt(liq)})에 먼저 닿아요. 레버리지를 낮추세요.`);
+  if(margin>seed) warns.push(`필요 증거금(${margin.toFixed(2)} USDT)이 시드보다 커요. 레버리지를 올리거나 리스크를 줄이세요.`);
+  const feeCost=notional*fee*2;
+  let tpHTML='';
+  if(TP>0){
+    const gain=qty*Math.abs(TP-E)-feeCost;
+    const okDir=(side==='long'&&TP>E)||(side==='short'&&TP<E);
+    if(!okDir) warns.push('목표가 방향이 포지션과 반대예요.');
+    tpHTML=`<div class="kv"><span>목표가 도달 시 수익</span><b class="tp">+${gain.toFixed(2)} USDT (${(gain/seed*100).toFixed(2)}%)</b></div>
+    <div class="kv"><span>손익비</span><b>1 : ${(Math.abs(TP-E)/dist).toFixed(2)}</b></div>`;
+  }
+  out.innerHTML=`
+    <div class="kv"><span>포지션 규모</span><b>${notional.toFixed(2)} USDT</b></div>
+    <div class="kv"><span>수량</span><b>${qty.toPrecision(5)} ${state.sym?state.sym.replace('USDT',''):''}</b></div>
+    <div class="kv"><span>필요 증거금 (${lev}x)</span><b>${margin.toFixed(2)} USDT</b></div>
+    <div class="kv"><span>손절 시 손실</span><b class="sl">-${lossTarget.toFixed(2)} USDT (${(risk*100).toFixed(2)}%)</b></div>
+    ${tpHTML}
+    <div class="kv"><span>예상 청산가 (격리)</span><b>${fmt(liq)}</b></div>
+    <div class="kv"><span>왕복 수수료</span><b>${feeCost.toFixed(2)} USDT</b></div>
+    ${warns.map(w=>`<div class="warn">⚠️ ${w}</div>`).join('')}`;
+}
+
+/* ---------- 실행 ---------- */
+async function run(){
+  const sym=normSym($('sym').value), tf=$('tf').value;
+  $('sym').value=sym.replace('USDT',''); $('err').textContent='';
+  document.body.classList.add('loading');
+  try{
+    const {c,src}=await getCandles(sym,tf);
+    if(c.length<60) throw new Error('캔들 데이터가 부족해요.');
+    state.candles=c; state.sym=sym; state.tf=tf; state.plans=buildPlans(c);
+    $('src').textContent=`${src} · ${new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
+    store('sym',sym); store('tf',tf);
+    render();
+  }catch(e){ $('err').textContent=e.message; }
+  finally{ document.body.classList.remove('loading'); }
+}
+function setSide(s){
+  state.side=s;
+  $('tLong').className=s==='long'?'on-long':''; $('tShort').className=s==='short'?'on-short':'';
+  drawChart();
+}
+
+['BTC','ETH','SOL','XRP','DOGE','BNB','SUI'].forEach(s=>{
+  const b=document.createElement('button'); b.textContent=s;
+  b.onclick=()=>{ $('sym').value=s; run(); }; $('quick').appendChild(b);
+});
+$('go').onclick=run;
+$('sym').addEventListener('keydown',e=>{ if(e.key==='Enter') run(); });
+$('tf').onchange=run;
+$('tLong').onclick=()=>setSide('long'); $('tShort').onclick=()=>setSide('short');
+['cSide','cEntry','cSl','cTp','cLev','cSeed','cRisk','cFee'].forEach(id=>$(id).addEventListener('input',calc));
+let timer=null;
+$('auto').onchange=e=>{ clearInterval(timer); if(e.target.checked) timer=setInterval(run,30000); };
+window.addEventListener('resize',drawChart);
+
+const ls=load('sym'), lt=load('tf');
+if(ls) $('sym').value=ls.replace('USDT','');
+if(lt) $('tf').value=lt;
+run();
+</script>
+</body>
+</html>
